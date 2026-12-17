@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Haravan - Thu gọn bảng #tab: trong trình soạn thảo
 // @namespace    https://haravan.com/
-// @version      2.7.2
+// @version      2.7.3
 // @description  Gập bảng #tab: cho dễ sửa, thêm nhanh tab / blockslide, tự xếp ảnh blockslide thành 1 hàng ngang, định dạng tiêu đề xanh và dọn định dạng rác.
 // @author       Antigravity
 // @match        *://*.myharavan.com/*
@@ -71,7 +71,7 @@
   // ==/HRV-LOI==
 
   // Chỉ chạy 1 bản trên mỗi trang (phòng khi lỡ cài script 2 lần trong Tampermonkey)
-  const VERSION = '2.7.2'; // Phải trùng @version ở trên (Q-8; test V1 tự kiểm)
+  const VERSION = '2.7.3'; // Phải trùng @version ở trên (Q-8; test V1 tự kiểm)
   const RUNNING = 'data-hrv-tab-script';
   if (!HRV.chayMotBan(RUNNING, 'Haravan Tab', VERSION)) return;
 
@@ -99,7 +99,7 @@
     }
   `;
 
-  const TAB_REGEX = /#tab:\s*(.+)/i;
+  const TAB_REGEX = /#tab:[\s\u200b\ufeff]*([^\s\u200b\ufeff].*)/i; // v2.7.3: tên chỉ có khoảng trắng / &nbsp; / ký tự vô hình (Q-6) thì không phải tab, báo sai cú pháp
   const BLOCKSLIDE_LABEL = '#blockslide5-3-2'; // Nội dung ô đầu của bảng chèn bằng nút "➕ Blockslide"
   const TAB_SUGGESTIONS = ['Thông số', 'Ảnh thực tế', 'Video', 'HDSD', 'Bảo hành']; // Chip gợi ý khi bấm "➕ Thêm tab" (v2.7.0)
   const GREEN_COLOR = '#27ae60';
@@ -645,6 +645,7 @@
     else if (place && place.after) place.after.parentNode.insertBefore(p, place.after.nextSibling);
     else if (place && 'before' in place) doc.body.insertBefore(p, place.before);
     else doc.body.appendChild(p);
+    openTabsAround(doc, p);
 
     const range = doc.createRange();
     range.selectNodeContents(strong);
@@ -663,6 +664,7 @@
   ]);
   const KEEP_STYLE_TAGS = new Set(['IMG', 'IFRAME', 'VIDEO', 'EMBED', 'TABLE', 'TBODY', 'THEAD', 'TR', 'TD', 'TH']);
   const MEDIA_SELECTOR = 'iframe, video, embed, object';
+  const INLINE_TAGS = new Set(['SPAN', 'FONT', 'B', 'STRONG', 'I', 'EM', 'U', 'S', 'STRIKE', 'A', 'SMALL', 'BIG', 'SUB', 'SUP', 'MARK']);
 
   function cleanFormatting(doc) {
     const sel = doc.getSelection();
@@ -682,8 +684,11 @@
     };
 
     saveUndoPoint(doc);
+    const before = doc.body.innerHTML;
     const all = Array.from(doc.body.querySelectorAll('*'));
-    const targets = all.filter(el => range.intersectsNode(el));
+    // v2.7.3: thẻ định dạng chữ (span, font, b…) chạm vùng bôi đen thì dọn như trước (rác dán từ Word nằm ở đây);
+    // khối (p, div, ul…) chỉ dọn khi bị vùng bôi đen phủ hết chữ, khối bọc ngoài chỉ bị bôi một phần thì giữ nguyên (Q-2a)
+    const targets = all.filter(el => range.intersectsNode(el) && (INLINE_TAGS.has(el.tagName) || phuHetChu(range, el)));
 
     targets.forEach(el => {
       if (!el.isConnected) return;
@@ -723,9 +728,35 @@
       }
     });
 
+    if (doc.body.innerHTML === before) { // không có gì để dọn: không báo "có thay đổi" cho Haravan
+      showToast(doc, 'Không có định dạng nào cần dọn');
+      return;
+    }
     notifyEditor(doc);
     render(doc);
     showToast(doc, 'Đã dọn định dạng đoạn đang bôi đen (Ctrl+Z để hoàn tác)');
+  }
+
+  // Vùng bôi đen phủ hết chữ của el: phần nội dung của el nằm trước mốc đầu / sau mốc cuối không có chữ
+  // (ký tự vô hình coi như khoảng trắng, Q-6). Mốc nằm ngoài el thì phía đó coi như phủ hết.
+  function phuHetChu(range, el) {
+    const doc = el.ownerDocument;
+    const trang = r => !r.toString().replace(/[\s\u200b\ufeff]/g, '');
+    const { startContainer: sc, startOffset: so, endContainer: ec, endOffset: eo } = range;
+    if (el.contains(sc) && (sc !== el || so > 0)) {
+      const r = doc.createRange(); r.setStart(el, 0); r.setEnd(sc, so);
+      if (!trang(r)) return false;
+    }
+    if (el.contains(ec) && (ec !== el || eo < el.childNodes.length)) {
+      const r = doc.createRange(); r.setStart(ec, eo); r.setEnd(el, el.childNodes.length);
+      if (!trang(r)) return false;
+    }
+    return true;
+  }
+
+  // Phần tử script vừa chèn nằm trong một tab đang gập thì mở tab đó ra (giống chặn phím, Q-11), để anh thấy cái vừa chèn (v2.7.3)
+  function openTabsAround(doc, el) {
+    findTabs(doc).forEach(t => { if (t.table !== el && t.table.contains(el)) openTables.add(t.table); });
   }
 
   // Blockslide được phép nằm trong ô nội dung của tab (như mẫu "Thông số"), nhưng không lồng vào bảng khác
@@ -761,6 +792,7 @@
     // Chừa 1 dòng trống trước/sau để không dính liền vào bảng khác
     if (table.previousElementSibling && table.previousElementSibling.tagName === 'TABLE') table.before(spacer());
     table.after(spacer());
+    openTabsAround(doc, table);
 
     // Đặt con trỏ vào ô nội dung để gõ / chèn ảnh luôn
     const range = doc.createRange();

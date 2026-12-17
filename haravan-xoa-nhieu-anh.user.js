@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Haravan - Xóa nhiều ảnh sản phẩm
 // @namespace    https://haravan.com/
-// @version      1.3.0
+// @version      1.3.1
 // @description  Chọn nhiều ảnh trong khung "Hình ảnh sản phẩm" rồi xóa một lượt, thay vì bấm xóa và xác nhận từng ảnh.
 // @author       Antigravity
 // @match        *://*.myharavan.com/admin
@@ -71,7 +71,7 @@
   })();
   // ==/HRV-LOI==
 
-  const VERSION = '1.3.0'; // Phải trùng @version ở trên (Q-8; test V3 tự kiểm)
+  const VERSION = '1.3.1'; // Phải trùng @version ở trên (Q-8; test V3 tự kiểm)
   const RUNNING = 'data-hrv-delete-script';
   if (!HRV.chayMotBan(RUNNING, 'Haravan Xóa ảnh', VERSION)) return;
 
@@ -99,6 +99,7 @@
   let note = null;          // { text, kind } dòng báo trên thanh
   let anchor = null;        // mốc cho Shift+bấm (v1.2.0): { src, thu, id } của ô vừa bấm thường gần nhất (theo ảnh, không theo vị trí)
   let bar = null, sig = '';
+  let banner = null;        // thanh báo nổi lúc đang xóa (v1.3.1), nằm trên lớp phủ của hộp thoại Haravan
 
   const product = () => document.querySelector(PRODUCT);
   const key = (item) => { const img = item.querySelector('img'); return (img && img.getAttribute('src')) || ''; };
@@ -134,6 +135,9 @@
     .hrv-delete-bar [data-kind="warn"] { color: #b45309; }
     .hrv-delete-bar [data-kind="error"] { color: #b91c1c; }
     .hrv-delete-bar [data-kind="run"] { color: #1e40af; }
+    .hrv-delete-banner { position: fixed; top: 64px; left: 50%; transform: translateX(-50%); z-index: 2147483000; padding: 10px 18px; display: flex; align-items: center; gap: 14px;
+      border-radius: 6px; background: #b91c1c; color: #fff; font: 600 15px/1.4 system-ui, sans-serif; box-shadow: 0 4px 16px rgba(0, 0, 0, .35); pointer-events: auto; }
+    .hrv-delete-banner button { padding: 4px 12px; border: 1px solid #fff; border-radius: 4px; background: #fff; color: #b91c1c; cursor: pointer; font: inherit; }
   `;
   document.head.appendChild(style);
 
@@ -153,8 +157,34 @@
     if (kind === 'warn' || kind === 'error') log.warn(text);
   }
 
+  // Thanh báo nổi giữa mép trên, chỉ có lúc đang xóa (v1.3.1). Hộp "Xóa hình ảnh" của Haravan có lớp phủ kín trang
+  // (như hộp ALT, H-13) nên nút Dừng trên thanh có lúc không bấm được; nút Dừng ở đây nằm trên lớp phủ.
+  // Dùng chung chỗ với thanh báo của tool ALT (Q-20g): hai tool không chạy cùng lúc vì cùng giữ cờ data-hrv-busy.
+  function paintBanner() {
+    if (mode !== 'run') { if (banner) { banner.remove(); banner = null; } return; }
+    if (!banner || !banner.isConnected) {
+      banner = document.createElement('div');
+      banner.className = 'hrv-delete-banner';
+      const msg = document.createElement('span');
+      msg.className = 'hrv-delete-banner-msg';
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.className = 'hrv-delete-stop';
+      b.textContent = 'Dừng';
+      b.addEventListener('click', (e) => { if (e.isTrusted) stop = true; });
+      // Lượt bấm lên thanh báo không nổi bọt lên trang Haravan (để hộp thoại không coi là bấm ra ngoài)
+      for (const t of ['pointerdown', 'mousedown', 'mouseup', 'click']) banner.addEventListener(t, (e) => e.stopPropagation());
+      banner.append(msg, b);
+      (document.body || document.documentElement).appendChild(banner);
+    }
+    const msg = banner.querySelector('.hrv-delete-banner-msg');
+    const t = note ? note.text : '';
+    if (msg.textContent !== t) msg.textContent = t;
+  }
+
   // Vẽ lại dấu chọn trên ảnh và thanh nút. Chạy sau mỗi thao tác và mỗi 0,5 giây (Haravan vẽ lại trang bất cứ lúc nào)
   function paint() {
+    paintBanner();
     if (pageChanged()) { // sang trang khác trong admin: lựa chọn và dòng báo của trang trước không còn đúng
       if (mode === 'pick') setMode('');
       if (mode !== 'run') say('');
@@ -186,8 +216,16 @@
       sig = '';
     }
     const wait = mode === 'pick' && uploading();
-    const next = [mode, picked.size, list.length, !!armedAt, wait, note && note.kind + note.text].join('|');
-    if (next === sig) return; // không đổi thì không vẽ lại, để nút đang bấm dở không bị thay
+    // Đang xóa thì dòng tiến độ, số ảnh đổi sau mỗi ảnh: chỉ đổi chữ, không vẽ lại thanh (v1.3.1: vẽ lại thì nút Dừng
+    // bị thay bằng nút mới, lượt bấm đang dở bị mất và script xóa tiếp)
+    const next = mode === 'run' ? 'run' : [mode, picked.size, list.length, !!armedAt, wait, note && note.kind + note.text].join('|');
+    if (next === sig) { // không đổi thì không vẽ lại, để nút đang bấm dở không bị thay
+      if (mode === 'run') {
+        const n = bar.querySelector('.hrv-delete-note');
+        if (n && note) { if (n.dataset.kind !== note.kind) n.dataset.kind = note.kind; if (n.textContent !== note.text) n.textContent = note.text; }
+      }
+      return;
+    }
     sig = next;
     bar.textContent = '';
     const btn = (text, fn, kind) => {
@@ -200,7 +238,7 @@
       return b;
     };
     if (mode === 'run') {
-      btn('Dừng', () => { stop = true; });
+      btn('Dừng', () => { stop = true; }).classList.add('hrv-delete-stop');
     } else if (mode === 'pick') {
       const all = sl.length > 0 && picked.size === sl.length;
       btn(all ? 'Bỏ chọn tất cả' : 'Chọn tất cả', () => {
@@ -286,7 +324,10 @@
         const r = await until(() => (location.pathname !== path || !product()) ? 'lost'
           : (!document.querySelector(DIALOG) && count(j.src) < before) ? 'ok' : '', GONE_MS);
         if (r === 'lost') return moved('Đã dừng vì trang đã chuyển (ảnh đang xóa dở có thể đã bị xóa).');
-        if (r !== 'ok') return halt('Haravan chưa xóa xong ảnh sau 30 giây nên script dừng. Kiểm tra mạng rồi thử lại.', 'error');
+        if (r !== 'ok') { // ảnh này có thể Haravan đang xóa dở: bỏ chọn, để lượt Xóa sau không trỏ nhầm ô (v1.3.1)
+          picked.delete(`${j.src}#${curThu}`);
+          return halt('Haravan chưa xóa xong ảnh sau 30 giây nên script dừng. Kiểm tra mạng rồi thử lại.', 'error');
+        }
         done++;
         removedBySrc.set(j.src, (removedBySrc.get(j.src) || 0) + 1);
         shiftPickedAfterRemove(j.src, curThu);

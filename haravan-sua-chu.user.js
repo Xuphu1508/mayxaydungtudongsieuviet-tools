@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Haravan - Sửa chữ tổ hợp (tìm kiếm không ra)
 // @namespace    https://haravan.com/
-// @version      1.0.1
+// @version      1.0.2
 // @description  Báo khi tên, mô tả, SEO của sản phẩm có chữ gõ kiểu Unicode tổ hợp (làm tìm kiếm không ra), và có nút chuyển sang chữ chuẩn ngay trên trang; anh tự bấm Cập nhật để lưu.
 // @author       Antigravity
 // @match        *://*.myharavan.com/admin
@@ -75,7 +75,7 @@
   })();
   // ==/HRV-LOI==
 
-  const VERSION = '1.0.1'; // Phải trùng @version ở trên (Q-8; test V tự kiểm)
+  const VERSION = '1.0.2'; // Phải trùng @version ở trên (Q-8; test V tự kiểm)
   const RUNNING = 'data-hrv-chu-script';
   if (!HRV.chayMotBan(RUNNING, 'Haravan Sửa chữ', VERSION)) return;
 
@@ -85,7 +85,8 @@
   const O_SEO_MO_TA = 'textarea.hrv-ui-textarea[placeholder="Mô tả trang"]';
   const XEM_TRUOC_TIEU_DE = '.collection-seo--preview-title';
   const XEM_TRUOC_MO_TA = '.collection-seo--preview-mota';
-  const TRANG_SP = /^\/admin\/products\/\d+$/;
+  const TRANG_SP = /^\/admin\/products\/\d+\/?$/;
+  const log = HRV.ghi('Haravan Sửa chữ');
   const KHUNG_MO_TA = '#editorWrapperIframe'; // khung bọc trình soạn thảo mô tả (H-14)
 
   const THU_TU = ['Tên', 'Mô tả', 'Tiêu đề SEO', 'Mô tả SEO'];
@@ -159,7 +160,11 @@
     // Chỉ lượt bấm thật của người dùng mới sửa (Q-2); nút không cướp con trỏ của ô đang gõ
     btn.addEventListener('mousedown', (e) => e.preventDefault());
     btn.addEventListener('click', (e) => { if (e.isTrusted && !btn.disabled) suaChu(); });
-    b.append(msg, btn);
+    // Lý do nút đang mờ, ghi thành chữ để anh thấy mà không phải rê chuột (v1.0.2)
+    const lyDo = document.createElement('span');
+    lyDo.className = 'hrv-chu-lydo';
+    lyDo.style.cssText = 'font-size:12px;opacity:.85';
+    b.append(msg, btn, lyDo);
     return b;
   }
   const MAU = { warn: ['#fff4e0', '#8a5200'], ok: ['#e6f4ea', '#1e6b34'], err: ['#fde8e8', '#a61b1b'] };
@@ -227,6 +232,9 @@
       note = con.length
         ? { tone: 'err', text: `Chưa chuyển được: ${con.join(', ')}.`, path }
         : { tone: 'ok', text: 'Đã chuyển xong. Bấm Cập nhật để lưu.', path };
+    } catch (e) { // v1.0.2: lỗi giữa chừng (CKEditor đang dựng lại…) thì báo đỏ, không im lặng
+      log.error(e);
+      note = { tone: 'err', text: 'Script gặp lỗi khi sửa chữ, xem Console (F12).', path };
     } finally {
       dangSua = false;
       paint();
@@ -245,6 +253,8 @@
     const lyDo = lyDoKhongSua();
     if (btn.disabled !== !!lyDo) { btn.disabled = !!lyDo; btn.style.opacity = lyDo ? '0.5' : ''; }
     if (btn.title !== lyDo) btn.title = lyDo;
+    const dongLyDo = bar.querySelector('.hrv-chu-lydo');
+    if (dongLyDo.textContent !== lyDo) dongLyDo.textContent = lyDo;
     const nhom = ten.closest('.form-group') || ten.parentElement;
     if (bar.parentElement !== nhom) nhom.appendChild(bar);
   }

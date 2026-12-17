@@ -5,12 +5,12 @@ Sau đó Tampermonkey **tự cập nhật** khi có bản mới (mặc định k
 
 | Tool | Phiên bản | Cài đặt |
 |---|---|---|
-| Haravan - Điền ALT ảnh sản phẩm | 1.2.1 | [Cài đặt](https://raw.githubusercontent.com/Xuphu1508/mayxaydungtudongsieuviet-tools/main/haravan-alt-anh.user.js) |
-| Haravan - Sửa chữ tổ hợp (tìm kiếm không ra) | 1.0.1 | [Cài đặt](https://raw.githubusercontent.com/Xuphu1508/mayxaydungtudongsieuviet-tools/main/haravan-sua-chu.user.js) |
-| Haravan - Thu gọn bảng #tab: trong trình soạn thảo | 2.7.2 | [Cài đặt](https://raw.githubusercontent.com/Xuphu1508/mayxaydungtudongsieuviet-tools/main/haravan-tab-accordion.user.js) |
+| Haravan - Điền ALT ảnh sản phẩm | 1.2.2 | [Cài đặt](https://raw.githubusercontent.com/Xuphu1508/mayxaydungtudongsieuviet-tools/main/haravan-alt-anh.user.js) |
+| Haravan - Sửa chữ tổ hợp (tìm kiếm không ra) | 1.0.2 | [Cài đặt](https://raw.githubusercontent.com/Xuphu1508/mayxaydungtudongsieuviet-tools/main/haravan-sua-chu.user.js) |
+| Haravan - Thu gọn bảng #tab: trong trình soạn thảo | 2.7.3 | [Cài đặt](https://raw.githubusercontent.com/Xuphu1508/mayxaydungtudongsieuviet-tools/main/haravan-tab-accordion.user.js) |
 | Haravan - Upload nhiều ảnh cùng lúc | 1.4.0 | [Cài đặt](https://raw.githubusercontent.com/Xuphu1508/mayxaydungtudongsieuviet-tools/main/haravan-upload-nhieu-anh.user.js) |
 | Haravan - Xem sản phẩm trên web / Sửa trong admin | 1.2.0 | [Cài đặt](https://raw.githubusercontent.com/Xuphu1508/mayxaydungtudongsieuviet-tools/main/haravan-xem-tren-web.user.js) |
-| Haravan - Xóa nhiều ảnh sản phẩm | 1.3.0 | [Cài đặt](https://raw.githubusercontent.com/Xuphu1508/mayxaydungtudongsieuviet-tools/main/haravan-xoa-nhieu-anh.user.js) |
+| Haravan - Xóa nhiều ảnh sản phẩm | 1.3.1 | [Cài đặt](https://raw.githubusercontent.com/Xuphu1508/mayxaydungtudongsieuviet-tools/main/haravan-xoa-nhieu-anh.user.js) |
 
 ## Lưu ý an toàn
 - **Chỉ cài từ đúng các link ở trang này.** Không cài bản ai đó gửi qua chat, email hay repo khác, kể cả khi tên giống hệt.

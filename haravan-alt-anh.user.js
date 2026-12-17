@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Haravan - Điền ALT ảnh sản phẩm
 // @namespace    https://haravan.com/
-// @version      1.2.1
+// @version      1.2.2
 // @description  Điền ALT hàng loạt cho ảnh sản phẩm đã chọn (từ tên file hoặc ALT chung) và cho ảnh trong mô tả (tên sản phẩm).
 // @author       Antigravity
 // @match        *://*.myharavan.com/admin
@@ -71,7 +71,7 @@
   })();
   // ==/HRV-LOI==
 
-  const VERSION = '1.2.1'; // Phải trùng @version ở trên (Q-8; test V6 tự kiểm)
+  const VERSION = '1.2.2'; // Phải trùng @version ở trên (Q-8; test V6 tự kiểm)
   const RUNNING = 'data-hrv-alt-script';
   if (!HRV.chayMotBan(RUNNING, 'Haravan ALT ảnh', VERSION)) return;
 
@@ -122,7 +122,7 @@
   let note = null;   // { text, kind } dòng báo trên thanh
   let ui = null;     // các nút / ô của chế độ chọn (giữ nguyên phần tử khi thanh vẽ lại)
   let bar = null, sig = '';
-  let anchor = null; // mốc cho Shift+bấm: { src, thu, id } của ô vừa bấm thường gần nhất (theo ảnh, không theo vị trí)
+  let anchor = null; // mốc cho Shift+bấm: { id } (src#thứ tự) của ô vừa bấm thường gần nhất (theo ảnh, không theo vị trí)
 
   // ALT trống: ảnh chưa có ALT thì img không có thuộc tính alt (H-13); alt chỉ toàn dấu cách cũng tính là trống
   const isEmpty = (img) => (img.getAttribute('alt') || '').trim() === '';
@@ -460,7 +460,8 @@
   function descClick() {
     const bao = (text, kind) => { dMsg = text ? { text, kind } : null; };
     const xong = (k) => bao(`Đã điền ALT cho ${k} ảnh trong mô tả. Bấm Cập nhật để lưu.`, 'done');
-    if (mode || HRV.dangKhoa()) { dArmAt = 0; return bao('Script khác đang thao tác, chờ xong rồi bấm lại.', 'warn'); }
+    if (mode) { dArmAt = 0; return bao('Đang chọn ảnh sản phẩm, bấm Thoát trước rồi bấm lại.', 'warn'); } // v1.2.2: chính tool này, không phải "script khác"
+    if (HRV.dangKhoa()) { dArmAt = 0; return bao('Script khác đang thao tác, chờ xong rồi bấm lại.', 'warn'); }
     const ed = ckEditor();
     if (!ed) { dArmAt = 0; return bao('Khung soạn thảo chưa sẵn sàng, chờ một chút rồi bấm lại.', 'warn'); }
     try {
@@ -593,7 +594,7 @@
   const setValue = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set;
   async function dien(jobs, boQua) { // boQua: số ảnh đã chọn bị bỏ qua vì tên file không dùng được (chỉ để báo)
     const total = jobs.length;
-    if (!total || mode === 'run' || !HRV.khoa('alt')) return { done: 0, total, ketQua: 'loi' }; // script khác giữ cờ thì không đụng vào
+    if (!total || mode === 'run' || !HRV.khoa('alt')) return; // script khác giữ cờ thì không đụng vào
     const path = location.pathname;
     let done = 0, gone = 0, stalled = false, tick = Date.now();
     let errSeen = false, curJob = -1, errJob = -1; // errSeen: đã thấy thông báo lỗi của Haravan lúc nào đó trong lượt chạy (không chỉ lúc kiểm); errJob: ảnh vừa bấm Lưu lúc đó
@@ -697,7 +698,6 @@
         paint();
       } catch (err) { log.error(err); setMode(''); }
     }
-    return { done, total, ketQua: res.kq };
   }
   // Đang điền mà đóng hoặc tải lại trang thì trình duyệt hỏi lại
   window.addEventListener('beforeunload', (e) => {
@@ -726,7 +726,7 @@
     } else { // bấm thường (hoặc Shift khi chưa có mốc / mốc đã mất): đổi trạng thái ô này, ô này thành mốc
       const id = sl[bi].id;
       picked.has(id) ? picked.delete(id) : picked.add(id);
-      anchor = { src: sl[bi].src, thu: sl[bi].thu, id };
+      anchor = { id };
     }
     armedAt = 0; // lựa chọn vừa được đụng tới: xác nhận ghi đè đang chờ không còn hiệu lực
     say('');
