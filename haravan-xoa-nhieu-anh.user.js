@@ -1,12 +1,13 @@
 // ==UserScript==
 // @name         Haravan - Xóa nhiều ảnh sản phẩm
 // @namespace    https://haravan.com/
-// @version      1.3.1
+// @version      1.3.2
 // @description  Chọn nhiều ảnh trong khung "Hình ảnh sản phẩm" rồi xóa một lượt, thay vì bấm xóa và xác nhận từng ảnh.
 // @author       Antigravity
 // @match        *://*.myharavan.com/admin
 // @match        *://*.myharavan.com/admin?*
 // @match        *://*.myharavan.com/admin/*
+// @match        *://admin.haravan.com/*
 // @grant        none
 // @noframes
 // @updateURL    https://raw.githubusercontent.com/Xuphu1508/mayxaydungtudongsieuviet-tools/main/haravan-xoa-nhieu-anh.user.js
@@ -71,7 +72,7 @@
   })();
   // ==/HRV-LOI==
 
-  const VERSION = '1.3.1'; // Phải trùng @version ở trên (Q-8; test V3 tự kiểm)
+  const VERSION = '1.3.2'; // Phải trùng @version ở trên (Q-8; test V3 tự kiểm)
   const RUNNING = 'data-hrv-delete-script';
   if (!HRV.chayMotBan(RUNNING, 'Haravan Xóa ảnh', VERSION)) return;
 

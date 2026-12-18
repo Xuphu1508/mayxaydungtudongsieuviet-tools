@@ -1,12 +1,13 @@
 // ==UserScript==
 // @name         Haravan - Sửa chữ tổ hợp (tìm kiếm không ra)
 // @namespace    https://haravan.com/
-// @version      1.0.2
+// @version      1.0.3
 // @description  Báo khi tên, mô tả, SEO của sản phẩm có chữ gõ kiểu Unicode tổ hợp (làm tìm kiếm không ra), và có nút chuyển sang chữ chuẩn ngay trên trang; anh tự bấm Cập nhật để lưu.
 // @author       Antigravity
 // @match        *://*.myharavan.com/admin
 // @match        *://*.myharavan.com/admin?*
 // @match        *://*.myharavan.com/admin/*
+// @match        *://admin.haravan.com/*
 // @grant        none
 // @noframes
 // @updateURL    https://raw.githubusercontent.com/Xuphu1508/mayxaydungtudongsieuviet-tools/main/haravan-sua-chu.user.js
@@ -75,7 +76,7 @@
   })();
   // ==/HRV-LOI==
 
-  const VERSION = '1.0.2'; // Phải trùng @version ở trên (Q-8; test V tự kiểm)
+  const VERSION = '1.0.3'; // Phải trùng @version ở trên (Q-8; test V tự kiểm)
   const RUNNING = 'data-hrv-chu-script';
   if (!HRV.chayMotBan(RUNNING, 'Haravan Sửa chữ', VERSION)) return;
 
@@ -85,7 +86,7 @@
   const O_SEO_MO_TA = 'textarea.hrv-ui-textarea[placeholder="Mô tả trang"]';
   const XEM_TRUOC_TIEU_DE = '.collection-seo--preview-title';
   const XEM_TRUOC_MO_TA = '.collection-seo--preview-mota';
-  const TRANG_SP = /^\/admin\/products\/\d+\/?$/;
+  const TRANG_SP = /^\/(?:admin|store\/[^/]+)\/products\/\d+\/?$/; // /admin/… (cũ) hoặc /store/<shop>/… (admin.haravan.com, H-18)
   const log = HRV.ghi('Haravan Sửa chữ');
   const KHUNG_MO_TA = '#editorWrapperIframe'; // khung bọc trình soạn thảo mô tả (H-14)
 

@@ -1,12 +1,13 @@
 // ==UserScript==
 // @name         Haravan - Upload nhiều ảnh cùng lúc
 // @namespace    https://haravan.com/
-// @version      1.4.0
+// @version      1.4.1
 // @description  Bỏ giới hạn 10 ảnh mỗi lần upload (tự chia đợt) và chèn ảnh vào mô tả đúng thứ tự đã chọn.
 // @author       Antigravity
 // @match        *://*.myharavan.com/admin
 // @match        *://*.myharavan.com/admin?*
 // @match        *://*.myharavan.com/admin/*
+// @match        *://admin.haravan.com/*
 // @grant        none
 // @noframes
 // @updateURL    https://raw.githubusercontent.com/Xuphu1508/mayxaydungtudongsieuviet-tools/main/haravan-upload-nhieu-anh.user.js
@@ -71,7 +72,7 @@
   })();
   // ==/HRV-LOI==
 
-  const VERSION = '1.4.0'; // Phải trùng @version ở trên (Q-8; test V2 tự kiểm)
+  const VERSION = '1.4.1'; // Phải trùng @version ở trên (Q-8; test V2 tự kiểm)
   const RUNNING = 'data-hrv-upload-script';
   if (!HRV.chayMotBan(RUNNING, 'Haravan Upload', VERSION)) return;
 

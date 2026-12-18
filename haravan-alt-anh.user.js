@@ -1,12 +1,13 @@
 // ==UserScript==
 // @name         Haravan - Điền ALT ảnh sản phẩm
 // @namespace    https://haravan.com/
-// @version      1.2.2
+// @version      1.2.3
 // @description  Điền ALT hàng loạt cho ảnh sản phẩm đã chọn (từ tên file hoặc ALT chung) và cho ảnh trong mô tả (tên sản phẩm).
 // @author       Antigravity
 // @match        *://*.myharavan.com/admin
 // @match        *://*.myharavan.com/admin?*
 // @match        *://*.myharavan.com/admin/*
+// @match        *://admin.haravan.com/*
 // @grant        none
 // @noframes
 // @updateURL    https://raw.githubusercontent.com/Xuphu1508/mayxaydungtudongsieuviet-tools/main/haravan-alt-anh.user.js
@@ -71,7 +72,7 @@
   })();
   // ==/HRV-LOI==
 
-  const VERSION = '1.2.2'; // Phải trùng @version ở trên (Q-8; test V6 tự kiểm)
+  const VERSION = '1.2.3'; // Phải trùng @version ở trên (Q-8; test V6 tự kiểm)
   const RUNNING = 'data-hrv-alt-script';
   if (!HRV.chayMotBan(RUNNING, 'Haravan ALT ảnh', VERSION)) return;
 
@@ -83,7 +84,7 @@
   const PRODUCT = '.ui-product-photo'; // khung Hình ảnh sản phẩm (H-7)
   const ITEM = '.sortable-item';       // một ô ảnh (H-9)
   const NAME = '.title-header';        // tên sản phẩm (H-10)
-  const PAGE = /^\/admin\/products\/\d+\/?$/; // chỉ trang sửa một sản phẩm đã lưu
+  const PAGE = /^\/(?:admin|store\/[^/]+)\/products\/\d+\/?$/; // chỉ trang sửa một sản phẩm đã lưu; /admin/… (cũ) hoặc /store/<shop>/… (admin.haravan.com, H-18)
   const HEAD = '.ui-information-head'; // phần tiêu đề của khung (H-9)
   const MODE = 'data-hrv-alt-mode';    // gắn lên <html>: pick = đang chọn, run = đang điền
   const DEL_MODE = 'data-hrv-del-mode'; // của script xóa (chỉ đọc)

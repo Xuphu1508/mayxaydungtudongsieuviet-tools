@@ -1,12 +1,13 @@
 // ==UserScript==
 // @name         Haravan - Xem sản phẩm trên web / Sửa trong admin
 // @namespace    https://haravan.com/
-// @version      1.2.0
+// @version      1.2.1
 // @description  Admin: nút "Xem trên web" ở trang sửa SP và nút "↗" mở tab mới ở danh sách SP. Website: nút "Sửa trong admin" ở trang sản phẩm, nhóm sản phẩm và bài viết.
 // @author       Antigravity
 // @match        *://*.myharavan.com/admin
 // @match        *://*.myharavan.com/admin?*
 // @match        *://*.myharavan.com/admin/*
+// @match        *://admin.haravan.com/*
 // @match        *://mayxaydungtudong.com/*
 // @match        *://www.mayxaydungtudong.com/*
 // @grant        none
@@ -73,7 +74,7 @@
   })();
   // ==/HRV-LOI==
 
-  const VERSION = '1.2.0'; // Phải trùng @version ở trên (Q-8; test V4 tự kiểm)
+  const VERSION = '1.2.1'; // Phải trùng @version ở trên (Q-8; test V4 tự kiểm)
   const RUNNING = 'data-hrv-view-script';
   if (!HRV.chayMotBan(RUNNING, 'Haravan Xem trên web', VERSION)) return;
 
@@ -89,16 +90,17 @@
   };
   const addStyle = (css) => { const s = document.createElement('style'); s.textContent = css; document.head.appendChild(s); };
 
-  // Trang quản trị nằm dưới /admin/; mọi trang khác mà script được chạy là website bán hàng
-  if (/^\/admin(\/|$)/.test(location.pathname)) admin(); else web();
+  // Trang quản trị: /admin/… trên <shop>.myharavan.com (cũ) hoặc admin.haravan.com/store/<shop>/… (từ 18/12/2026, H-18);
+  // mọi trang khác mà script được chạy là website bán hàng
+  if (location.hostname === 'admin.haravan.com' || /^\/(admin|store\/[^/]+)(\/|$)/.test(location.pathname)) admin(); else web();
 
   // -------------------------------------------------------------------------
   // Trang quản trị: nút "Xem trên web" (H-10, Q-15) + nút "↗" ở danh sách SP (H-16)
   // -------------------------------------------------------------------------
   function admin() {
-    const PAGE = /^\/admin\/products\/(\d+)\/?$/;     // chỉ trang sửa một sản phẩm đã có (không phải trang tạo mới)
-    const LIST_PAGE = /^\/admin\/products\/?$/;       // trang danh sách sản phẩm (H-16)
-    const LIST_LINK = 'table.haravan-table tbody tr a[href^="/admin/products/"]'; // (H-16)
+    const PAGE = /^\/(?:admin|store\/[^/]+)\/products\/(\d+)\/?$/;     // chỉ trang sửa một sản phẩm đã có (không phải trang tạo mới)
+    const LIST_PAGE = /^\/(?:admin|store\/[^/]+)\/products\/?$/;       // trang danh sách sản phẩm (H-16)
+    const LIST_LINK = 'table.haravan-table tbody tr a[href^="/admin/products/"], table.haravan-table tbody tr a[href^="/store/"][href*="/products/"]'; // (H-16, H-18)
     const SEO_URL = '.collection-seo--preview-url';   // dòng địa chỉ trong khung "Tối ưu SEO"
     const TITLE = '.title-header';                    // tên sản phẩm ở đầu trang; cùng hàng có nút "Ứng dụng", "Thao tác"
 
