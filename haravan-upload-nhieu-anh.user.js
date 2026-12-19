@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Haravan - Upload nhiều ảnh cùng lúc
 // @namespace    https://haravan.com/
-// @version      1.4.1
+// @version      1.4.2
 // @description  Bỏ giới hạn 10 ảnh mỗi lần upload (tự chia đợt) và chèn ảnh vào mô tả đúng thứ tự đã chọn.
 // @author       Antigravity
 // @match        *://*.myharavan.com/admin
@@ -72,7 +72,7 @@
   })();
   // ==/HRV-LOI==
 
-  const VERSION = '1.4.1'; // Phải trùng @version ở trên (Q-8; test V2 tự kiểm)
+  const VERSION = '1.4.2'; // Phải trùng @version ở trên (Q-8; test V2 tự kiểm)
   const RUNNING = 'data-hrv-upload-script';
   if (!HRV.chayMotBan(RUNNING, 'Haravan Upload', VERSION)) return;
 
@@ -182,7 +182,8 @@
       if (!host.isConnected) return show(`Đã dừng vì khung ${name} đã đóng (${sent}).`, 'warn');
       if (!zone.isConnected) zone = host.querySelector(ZONE); // Haravan vẽ lại khung
       if (!zone) return show(`Đã dừng vì không còn thấy khung tải ảnh (${sent}).`, 'warn');
-      show((size === 1 ? `Đang gửi ảnh ${n}/${total} cho Haravan…` : `Đang gửi đợt ${n}/${total} (${files.length} ảnh) cho Haravan…`) + skipNote);
+      // Ảnh sản phẩm: sau khi tải, Haravan còn "xử lý ảnh" vài giây mỗi đợt (H-19) — ghi rõ để không tưởng script bị đứng
+      show((size === 1 ? `Đang gửi ảnh ${n}/${total} cho Haravan…` : `Đang gửi đợt ${n}/${total} (${files.length} ảnh), chờ Haravan tải lên và xử lý ảnh…`) + skipNote);
       const dt = new DataTransfer();
       files.slice(i, i + size).forEach((f) => dt.items.add(f));
       const w = watchBusy(host);

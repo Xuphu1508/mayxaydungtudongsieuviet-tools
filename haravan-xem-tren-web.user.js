@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         Haravan - Xem sản phẩm trên web / Sửa trong admin
 // @namespace    https://haravan.com/
-// @version      1.2.1
-// @description  Admin: nút "Xem trên web" ở trang sửa SP và nút "↗" mở tab mới ở danh sách SP. Website: nút "Sửa trong admin" ở trang sản phẩm, nhóm sản phẩm và bài viết.
+// @version      1.2.2
+// @description  Admin: nút "Xem trên web" ở trang sửa SP và nút "↗" mở tab mới ở danh sách SP. Website: nút "Sửa trong admin" ở trang sản phẩm và nhóm sản phẩm.
 // @author       Antigravity
 // @match        *://*.myharavan.com/admin
 // @match        *://*.myharavan.com/admin?*
@@ -74,7 +74,7 @@
   })();
   // ==/HRV-LOI==
 
-  const VERSION = '1.2.1'; // Phải trùng @version ở trên (Q-8; test V4 tự kiểm)
+  const VERSION = '1.2.2'; // Phải trùng @version ở trên (Q-8; test V4 tự kiểm)
   const RUNNING = 'data-hrv-view-script';
   if (!HRV.chayMotBan(RUNNING, 'Haravan Xem trên web', VERSION)) return;
 
@@ -178,13 +178,16 @@
   }
 
   // -------------------------------------------------------------------------
-  // Website: nút "Sửa trong admin" ở góc trái dưới trang SP / Nhóm SP / Bài viết (H-11, H-15, Q-16)
+  // Website: nút "Sửa trong admin" ở góc trái dưới trang SP / Nhóm SP; bài viết không có nút (H-11, H-15, H-21, Q-16)
   // -------------------------------------------------------------------------
   async function web() {
+    // Trỏ thẳng admin mới admin.haravan.com/store/<shop>/… (H-18, v1.2.2); địa chỉ cũ <shop>.myharavan.com/admin/… vẫn tự chuyển
+    // tới đây nhưng mất thêm một lần chuyển hướng. <shop> = phần đầu của Haravan.shop (đo 18/12/2026: mayxaydungsieuviet)
     const ROUTES = {
-      product: (id) => `/admin/products/${id}`,
-      collection: (id) => `/admin/products/collections/${id}`,
-      article: (id) => `/admin/sale_channels/online_store/articles/${id}`,
+      product: (id) => `/products/${id}`,
+      collection: (id) => `/products/collections/${id}`,
+      // Bài viết: không có nút. Trang sửa bài viết ở admin mới cần cả mã blog (…/blogs/<blog>/articles/<bài>), thiếu thì 404,
+      // mà trang bài viết ngoài website không có mã blog; lấy được thì phải gọi máy chủ (trái Q-16). Anh chốt ẩn (H-21, 19/12/2026)
     };
     // Địa chỉ trang sửa trong admin; '' nếu không phải trang hỗ trợ hoặc trang thiếu thông tin
     function target() {
@@ -194,7 +197,7 @@
       const id = String(page ? (ROUTES[type] ? page.resourceId : '') : (tag ? tag.content : ''));
       const shop = window.Haravan && typeof window.Haravan.shop === 'string' ? window.Haravan.shop : ''; // <tên>.myharavan.com
       if (!ROUTES[type] || !/^\d+$/.test(id) || !/^[a-z0-9-]+\.myharavan\.com$/.test(shop)) return '';
-      return `https://${shop}${ROUTES[type](id)}`;
+      return `https://admin.haravan.com/store/${shop.split('.')[0]}${ROUTES[type](id)}`;
     }
 
     // Chờ ngắn tối đa 2,5 giây phòng khi Tampermonkey chạy trước khi trang ghi xong window.meta / Haravan.shop (v1.2.0)
