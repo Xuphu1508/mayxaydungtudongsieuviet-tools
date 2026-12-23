@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Haravan - Upload nhiều ảnh cùng lúc
 // @namespace    https://haravan.com/
-// @version      1.4.2
+// @version      1.4.3
 // @description  Bỏ giới hạn 10 ảnh mỗi lần upload (tự chia đợt) và chèn ảnh vào mô tả đúng thứ tự đã chọn.
 // @author       Antigravity
 // @match        *://*.myharavan.com/admin
@@ -72,7 +72,7 @@
   })();
   // ==/HRV-LOI==
 
-  const VERSION = '1.4.2'; // Phải trùng @version ở trên (Q-8; test V2 tự kiểm)
+  const VERSION = '1.4.3'; // Phải trùng @version ở trên (Q-8; test V2 tự kiểm)
   const RUNNING = 'data-hrv-upload-script';
   if (!HRV.chayMotBan(RUNNING, 'Haravan Upload', VERSION)) return;
 
@@ -91,6 +91,7 @@
   const HOST = `${PRODUCT}, ${MODAL}`;                  // cả khung, để theo dõi trạng thái đang tải (H-8)
   const SEE_MS = 3000;    // chờ tối đa 3 giây để thấy Haravan bắt đầu tải (đo thật: ~10ms; đếm theo đồng hồ, Q-18)
   const IDLE_MS = 120000; // chờ tối đa 2 phút cho Haravan tải xong một đợt
+  const REST_MS = 300;    // hết bận liên tục chừng này mới coi là xong đợt: vòng xoay có thể tắt thoáng qua rồi bật lại (v1.4.3)
   const IMG_EXT = /\.(jpe?g|png|gif|webp|avif|bmp|svg|ico|heic|heif)$/i;
   const isImageFile = (f) => (f.type && f.type.startsWith('image/')) || IMG_EXT.test(f.name || '');
   const { until } = HRV;
@@ -107,26 +108,39 @@
   const busy = (host) =>
     !!host.querySelector('.loading-fileupload') || host.innerText.includes('Đang tải lên');
 
-  // Ghi nhận Haravan đã bắt đầu tải, kể cả khi bận rất ngắn giữa 2 lần kiểm
+  // Ghi nhận Haravan đang tải, kể cả khi bận rất ngắn giữa 2 lần kiểm.
+  // seen = đã từng thấy bận; restAt = lúc bắt đầu thấy hết bận (0 = đang bận hoặc chưa biết)
   function watchBusy(host) {
-    const w = { seen: false };
-    const mo = new MutationObserver(() => { if (!w.seen && busy(host)) w.seen = true; });
+    const w = { seen: false, restAt: 0 };
+    const mo = new MutationObserver(() => {
+      if ((!w.seen || w.restAt) && busy(host)) { w.seen = true; w.restAt = 0; }
+    });
     mo.observe(host, { childList: true, subtree: true, characterData: true, attributes: true }); // attributes: phòng khi Haravan bật dấu hiệu bận bằng class / style
     w.stop = () => mo.disconnect();
     return w;
   }
 
   // Chờ thấy Haravan bắt đầu tải rồi chờ tải xong (đếm theo đồng hồ thực Date.now, không bị lệch khi chuyển tab). Trả về:
-  //   'ok'     = đã tải xong (hoặc khung đã đóng, vòng gửi sẽ tự báo)
+  //   'ok'     = đã tải xong (hết bận liên tục REST_MS)
+  //   'closed' = khung đã đóng trong lúc chờ, không biết đợt vừa gửi đã vào đủ chưa
   //   'unseen' = quá 3 giây không thấy Haravan bắt đầu tải (Haravan từ chối file, hoặc đã đổi dấu hiệu "đang tải")
   //   'late'   = quá 2 phút vẫn chưa xong
   async function waitIdle(host, w) {
-    const started = await until(() => !host.isConnected || w.seen || busy(host), SEE_MS);
-    w.stop();
-    if (!host.isConnected) return 'ok';
-    if (!started && !w.seen && !busy(host)) return 'unseen';
-    const done = await until(() => !host.isConnected || !busy(host), IDLE_MS);
-    return done ? 'ok' : 'late';
+    try {
+      const started = await until(() => !host.isConnected || w.seen || busy(host), SEE_MS);
+      if (!host.isConnected) return 'closed';
+      if (!started) return 'unseen';
+      const done = await until(() => {
+        if (!host.isConnected) return true;
+        if (busy(host)) { w.restAt = 0; return false; }
+        if (!w.restAt) w.restAt = Date.now();
+        return Date.now() - w.restAt >= REST_MS;
+      }, IDLE_MS);
+      if (!host.isConnected) return 'closed';
+      return done ? 'ok' : 'late';
+    } finally {
+      w.stop();
+    }
   }
 
   // Dòng báo tiến độ ở góc trái dưới màn hình (nằm ngoài khung của Haravan)
@@ -189,13 +203,18 @@
       const w = watchBusy(host);
       zone.dispatchEvent(new DragEvent('drop', { bubbles: true, cancelable: true, dataTransfer: dt }));
       const result = await waitIdle(host, w);
+      const sentNow = Math.min(i + size, files.length);
+      const left = files.length - sentNow;
+      const what = size === 1 ? `ảnh ${n}/${total}` : `đợt ${n}/${total}`;
+      // Kiểm sau MỖI đợt, kể cả đợt cuối (v1.4.3): trang đổi hoặc khung đóng lúc đang chờ thì không biết đợt đó đã vào đủ chưa,
+      // nên không được báo xanh "Đã gửi xong"
+      const ngat = location.pathname !== path ? 'trang đã chuyển' : result === 'closed' ? `khung ${name} đã đóng` : '';
+      if (ngat) return show(`Đã dừng vì ${ngat} khi đang chờ Haravan tải ${what} (đã gửi ${sentNow}/${files.length} ảnh). Kiểm tra ${what} đã vào đủ chưa.`, 'warn');
       if (result === 'ok') {
-        if (stopReq && i + size < files.length) return show(`Đã dừng (đã gửi ${Math.min(i + size, files.length)}/${files.length} ảnh).`, 'warn');
+        if (stopReq && left) return show(`Đã dừng (đã gửi ${sentNow}/${files.length} ảnh).`, 'warn');
         continue;
       }
       // Gửi tiếp khi Haravan chưa xong (hoặc không biết đã xong chưa) thì thứ tự sẽ xáo (Q-13), nên dừng và báo
-      const left = files.length - Math.min(i + size, files.length);
-      const what = size === 1 ? `ảnh ${n}/${total}` : `đợt ${n}/${total}`;
       if (result === 'late') {
         return show(left
           ? `Haravan tải quá 2 phút chưa xong nên script dừng. Còn ${left} ảnh cuối chưa gửi: kiểm tra mạng rồi chọn lại các ảnh đó.`

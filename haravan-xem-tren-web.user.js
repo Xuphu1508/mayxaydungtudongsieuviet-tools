@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Haravan - Xem sản phẩm trên web / Sửa trong admin
 // @namespace    https://haravan.com/
-// @version      1.2.2
+// @version      1.2.3
 // @description  Admin: nút "Xem trên web" ở trang sửa SP và nút "↗" mở tab mới ở danh sách SP. Website: nút "Sửa trong admin" ở trang sản phẩm và nhóm sản phẩm.
 // @author       Antigravity
 // @match        *://*.myharavan.com/admin
@@ -74,7 +74,7 @@
   })();
   // ==/HRV-LOI==
 
-  const VERSION = '1.2.2'; // Phải trùng @version ở trên (Q-8; test V4 tự kiểm)
+  const VERSION = '1.2.3'; // Phải trùng @version ở trên (Q-8; test V4 tự kiểm)
   const RUNNING = 'data-hrv-view-script';
   if (!HRV.chayMotBan(RUNNING, 'Haravan Xem trên web', VERSION)) return;
 
@@ -141,7 +141,13 @@
         const href = a.getAttribute('href') || '';
         if (!PAGE.test(href)) continue;
         const host = a.closest('.d-flex') || a.parentElement;
-        if (!host || host.querySelector('.hrv-view-list-open')) continue;
+        if (!host) continue;
+        // Haravan có thể dùng lại dòng cũ cho sản phẩm khác (đổi trang danh sách, lọc, sắp xếp): nút có sẵn phải trỏ theo link hiện tại (v1.2.3)
+        const cu = host.querySelector('.hrv-view-list-open');
+        if (cu) {
+          if (cu.getAttribute('href') !== href) cu.setAttribute('href', href);
+          continue;
+        }
         const open = newLink('hrv-view-list-open', '↗');
         open.setAttribute('href', href);
         open.title = `Mở sản phẩm trong tab mới (Script Xem trên web v${VERSION})`;

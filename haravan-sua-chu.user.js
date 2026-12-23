@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Haravan - Sửa chữ tổ hợp (tìm kiếm không ra)
 // @namespace    https://haravan.com/
-// @version      1.0.3
+// @version      1.0.4
 // @description  Báo khi tên, mô tả, SEO của sản phẩm có chữ gõ kiểu Unicode tổ hợp (làm tìm kiếm không ra), và có nút chuyển sang chữ chuẩn ngay trên trang; anh tự bấm Cập nhật để lưu.
 // @author       Antigravity
 // @match        *://*.myharavan.com/admin
@@ -76,7 +76,7 @@
   })();
   // ==/HRV-LOI==
 
-  const VERSION = '1.0.3'; // Phải trùng @version ở trên (Q-8; test V tự kiểm)
+  const VERSION = '1.0.4'; // Phải trùng @version ở trên (Q-8; test V tự kiểm)
   const RUNNING = 'data-hrv-chu-script';
   if (!HRV.chayMotBan(RUNNING, 'Haravan Sửa chữ', VERSION)) return;
 
@@ -198,7 +198,7 @@
     el.dispatchEvent(new Event('input', { bubbles: true }));
   }
 
-  let note = null; // câu báo sau lượt bấm: { tone, text, path }
+  let note = null; // câu báo sau lượt bấm: { tone, text, path, tam }; tam = chỉ đúng khi còn lý do không sửa được
   let dangSua = false;
   async function suaChu() {
     const loi = timLoi();
@@ -214,6 +214,12 @@
         await HRV.until(() => document.querySelector(O_SEO_TIEU_DE), 2000);
       }
       if (location.pathname !== path) return;
+      // Trong lúc chờ khung SEO mở (tới 2 giây) có thể script khác đã bắt đầu, hoặc anh chuyển khung mô tả sang mã HTML: kiểm lại (v1.0.4)
+      const lyDo = lyDoKhongSua();
+      if (lyDo) {
+        note = { tone: 'err', text: `Đã dừng, chưa sửa gì. ${lyDo}`, path, tam: true };
+        return;
+      }
       // Sửa 2 ô SEO TRƯỚC ô Tên: Tên đổi giá trị thì Haravan đóng ngay khung SEO, 2 ô SEO biến mất (H-17)
       for (const o of [O_SEO_TIEU_DE, O_SEO_MO_TA, O_TEN]) {
         const el = document.querySelector(o);
@@ -247,15 +253,17 @@
     const ten = TRANG_SP.test(location.pathname) && document.querySelector(O_TEN);
     const loi = ten ? timLoi() : [];
     if (note && (note.path !== location.pathname || (note.tone === 'ok' && loi.length) || (note.tone === 'err' && !loi.length))) note = null;
+    const lyDo = lyDoKhongSua();
+    if (note && note.tam && !lyDo) note = null; // hết lý do rồi thì thôi báo "chờ xong", hiện lại cảnh báo thường
     if (!ten || (!loi.length && !note)) { if (bar) bar.remove(); return; }
     if (note) ve(note.tone, note.text, note.tone === 'err');
     else ve('warn', `⚠ Có chữ gõ kiểu tổ hợp ở: ${loi.join(', ')}. Tìm kiếm sẽ không ra sản phẩm này.`, true);
     const btn = bar.querySelector('.hrv-chu-fix');
-    const lyDo = lyDoKhongSua();
     if (btn.disabled !== !!lyDo) { btn.disabled = !!lyDo; btn.style.opacity = lyDo ? '0.5' : ''; }
     if (btn.title !== lyDo) btn.title = lyDo;
     const dongLyDo = bar.querySelector('.hrv-chu-lydo');
-    if (dongLyDo.textContent !== lyDo) dongLyDo.textContent = lyDo;
+    const chuLyDo = note && note.text.includes(lyDo) ? '' : lyDo; // câu báo đã ghi đúng lý do này thì không lặp lại
+    if (dongLyDo.textContent !== chuLyDo) dongLyDo.textContent = chuLyDo;
     const nhom = ten.closest('.form-group') || ten.parentElement;
     if (bar.parentElement !== nhom) nhom.appendChild(bar);
   }

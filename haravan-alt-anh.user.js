@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Haravan - Điền ALT ảnh sản phẩm
 // @namespace    https://haravan.com/
-// @version      1.2.3
+// @version      1.2.4
 // @description  Điền ALT hàng loạt cho ảnh sản phẩm đã chọn (từ tên file hoặc ALT chung) và cho ảnh trong mô tả (tên sản phẩm).
 // @author       Antigravity
 // @match        *://*.myharavan.com/admin
@@ -72,7 +72,7 @@
   })();
   // ==/HRV-LOI==
 
-  const VERSION = '1.2.3'; // Phải trùng @version ở trên (Q-8; test V6 tự kiểm)
+  const VERSION = '1.2.4'; // Phải trùng @version ở trên (Q-8; test V6 tự kiểm)
   const RUNNING = 'data-hrv-alt-script';
   if (!HRV.chayMotBan(RUNNING, 'Haravan ALT ảnh', VERSION)) return;
 
@@ -610,7 +610,28 @@
     const treo = () => ({ kq: 'loi', kind: 'error', text: `Script tự dừng vì quá ${STALL_MS / 1000} giây không có tiến triển. Đã điền ${done}/${total} ảnh. Tải lại trang rồi kiểm tra.` });
     // Thông báo lỗi chỉ hiện vài giây và thông báo sau thay thế thông báo trước (H-13): ghi nhớ cả lúc nó chỉ lướt qua
     const nhin = () => { if (!errSeen && loiDangHien()) { errSeen = true; errJob = curJob; } return errSeen; };
-    let obs = null, nhinTimer = 0;
+    let obs = null, xem = null, nhinTimer = 0;
+    // Chỉ theo dõi khung thông báo (H-13: có sẵn trong trang), không theo dõi cả trang: lúc lưu Haravan vẽ lại danh sách ảnh liên tục (v1.2.4).
+    // Chưa thấy khung thì tạm theo dõi body; Haravan thay khung mới, hoặc khung hiện ra sau, thì chuyển sang khung đó
+    const theoDoi = () => {
+      const dich = document.querySelector(TOAST) || document.body || document.documentElement;
+      if (dich === xem) return;
+      try {
+        if (!obs) obs = new MutationObserver(nhin);
+        obs.disconnect();
+        obs.observe(dich, { subtree: true, childList: true, attributes: true, attributeFilter: ['class'], characterData: true });
+        xem = dich;
+      } catch (e) { /* phòng khi DOM chưa sẵn sàng để observe: vẫn còn nhinTimer 100ms */ }
+    };
+    // Đồng hồ canh không tính lúc tab bị ẩn (trình duyệt bóp nhịp nên không tiến triển là bình thường): hiện lại thì dời mốc tick
+    // đúng bằng phần thời gian ẩn kể từ mốc đó (v1.2.4)
+    let anTu = document.hidden ? Date.now() : 0;
+    const doiAnHien = () => {
+      const now = Date.now();
+      if (document.hidden) { if (!anTu) anTu = now; return; }
+      if (anTu) tick += Math.max(0, now - Math.max(anTu, tick));
+      anTu = 0;
+    };
     const loi = (text) => out('loi', 'error', text);
     // i không tính ảnh vừa làm ngay trước đó (chưa chắc đã lưu được)
     // Ảnh bị từ chối được chọn lại và lần sau luôn mở hộp ghi lại (alt trên trang đã đổi dù máy chủ từ chối, H-13)
@@ -624,8 +645,8 @@
     async function chay() {
       await HRV.until(() => !loiDangHien() || stalled, ERR_CLEAR_MS); // thông báo lỗi cũ còn hiện thì chờ tắt
       nhin(); // từ đây thông báo lỗi nào lướt qua cũng được ghi nhớ
-      nhinTimer = setInterval(nhin, 100);
-      try { obs = new MutationObserver(nhin); obs.observe(document.body || document.documentElement, { subtree: true, childList: true, attributes: true, attributeFilter: ['class'], characterData: true }); } catch (e) { /* phòng khi DOM chưa sẵn sàng để observe: vẫn còn nhinTimer 100ms */ obs = null; }
+      nhinTimer = setInterval(() => { theoDoi(); nhin(); }, 100);
+      theoDoi();
       for (let idx = 0; idx < total; idx++) {
         const j = jobs[idx];
         if (nhin()) return loiLuu(); // lưu hỏng đứng trước mọi lý do dừng khác: không để "Đã dừng" che lỗi
@@ -679,12 +700,14 @@
       khoaPhim(true);
       say(`Đang điền ALT ảnh 1/${total}…`, 'run');
       paint();
-      watch = setInterval(() => { if (Date.now() - tick > STALL_MS) stalled = true; }, 1000); // đồng hồ canh: không tiến thêm thì tự dừng
+      document.addEventListener('visibilitychange', doiAnHien);
+      watch = setInterval(() => { if (!document.hidden && Date.now() - tick > STALL_MS) stalled = true; }, 1000); // đồng hồ canh: không tiến thêm thì tự dừng
       res = await chay();
     } catch (err) {
       log.error(err);
     } finally { // mọi lối ra đều qua đây: gỡ khóa phím, banner, cờ chung, đồng hồ canh
       clearInterval(watch);
+      document.removeEventListener('visibilitychange', doiAnHien);
       clearInterval(nhinTimer);
       if (obs) obs.disconnect();
       khoaPhim(false);

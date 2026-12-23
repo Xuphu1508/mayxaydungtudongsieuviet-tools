@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Haravan - Thu gọn bảng #tab: trong trình soạn thảo
 // @namespace    https://haravan.com/
-// @version      2.7.3
+// @version      2.7.4
 // @description  Gập bảng #tab: cho dễ sửa, thêm nhanh tab / blockslide, tự xếp ảnh blockslide thành 1 hàng ngang, định dạng tiêu đề xanh và dọn định dạng rác.
 // @author       Antigravity
 // @match        *://*.myharavan.com/*
@@ -71,9 +71,10 @@
   // ==/HRV-LOI==
 
   // Chỉ chạy 1 bản trên mỗi trang (phòng khi lỡ cài script 2 lần trong Tampermonkey)
-  const VERSION = '2.7.3'; // Phải trùng @version ở trên (Q-8; test V1 tự kiểm)
+  const VERSION = '2.7.4'; // Phải trùng @version ở trên (Q-8; test V1 tự kiểm)
   const RUNNING = 'data-hrv-tab-script';
   if (!HRV.chayMotBan(RUNNING, 'Haravan Tab', VERSION)) return;
+  const log = HRV.ghi('Haravan Tab');
 
   // Nguyên tắc: việc gập / mở tab chỉ là CSS đặt trong <head> của khung soạn thảo
   // (trình soạn thảo chỉ lưu <body>), nên không để lại dấu vết gì trong HTML lưu đi.
@@ -109,11 +110,22 @@
 
   const openTables = new WeakSet(); // Bảng nào đang mở (mặc định: đóng)
   const attachedBodies = new WeakSet();
+  const watchers = new WeakMap(); // <body> → { tabs, sync }: danh sách tab đã tìm, dùng lại tới khi nội dung đổi (v2.7.4)
 
   // ---------------------------------------------------------------------------
   // Tìm các bảng #tab: trong khung soạn thảo
   // ---------------------------------------------------------------------------
+  // Kết quả được nhớ lại, chỉ tìm lại khi nội dung đổi (v2.7.4). Bộ theo dõi nội dung báo trễ (sau đoạn code đang chạy),
+  // nên trước khi dùng lại phải hỏi nó còn thay đổi nào chưa báo không (sync).
+  // Nơi gọi chỉ đọc danh sách này, không sửa.
   function findTabs(doc) {
+    const watcher = watchers.get(doc.body);
+    if (!watcher) return scanTabs(doc);
+    watcher.sync();
+    return watcher.tabs || (watcher.tabs = scanTabs(doc));
+  }
+
+  function scanTabs(doc) {
     const tabs = [];
     doc.body.querySelectorAll('table').forEach(table => {
       // Bỏ qua bảng nằm bên trong một bảng tab khác
@@ -143,25 +155,41 @@
   }
 
   // Tab chưa có nội dung: các hàng bên dưới tiêu đề không có chữ, ảnh hay video
-  function isEmptyTab({ table, header }) {
-    return Array.from(table.rows)
-      .filter(row => row !== header)
-      .every(row => !row.textContent.trim() && !row.querySelector('img, iframe, video, embed'));
+  // (nhớ trên chính mục tab: nội dung đổi thì findTabs trả về các mục mới)
+  function isEmptyTab(tab) {
+    if (tab.empty === undefined) {
+      tab.empty = Array.from(tab.table.rows)
+        .filter(row => row !== tab.header)
+        .every(row => !row.textContent.trim() && !row.querySelector('img, iframe, video, embed'));
+    }
+    return tab.empty;
   }
 
   // Bảng có vẻ muốn làm tab nhưng viết sai cú pháp (vd: "#tab :Thông số", "# tab:", "#tab:" thiếu tên).
   // Bỏ qua bảng đang có con trỏ, để không báo lỗi khi anh đang gõ dở "#tab:".
   function findBrokenTabs(doc, tabs) {
-    const sel = doc.getSelection();
-    const caret = sel && sel.rangeCount ? sel.anchorNode : null;
-    const broken = [];
+    const caret = caretNode(doc);
+    return suspectTabs(doc, tabs).filter(b => !(caret && b.table.contains(caret)));
+  }
+
+  // Mọi bảng viết sai cú pháp, kể cả bảng đang có con trỏ. nth: thứ tự trong các bảng ghi cùng một chữ.
+  // Nhớ kèm danh sách tab (tabs.suspects) nên cũng chỉ tìm lại khi nội dung đổi.
+  function suspectTabs(doc, tabs) {
+    if (tabs.suspects) return tabs.suspects;
+    const found = [];
     doc.body.querySelectorAll('table').forEach(table => {
       if (tabs.some(t => t.table.contains(table))) return;
-      if (caret && table.contains(caret)) return;
       const row = Array.from(table.rows).slice(0, 2).find(r => /#\s*tab\b/i.test(r.textContent));
-      if (row) broken.push({ table, text: row.textContent.trim().slice(0, 30) });
+      if (!row) return;
+      const text = row.textContent.trim().slice(0, 30);
+      found.push({ table, text, nth: found.filter(b => b.text === text).length });
     });
-    return broken;
+    return (tabs.suspects = found);
+  }
+
+  function caretNode(doc) {
+    const sel = doc.getSelection();
+    return sel && sel.rangeCount ? sel.anchorNode : null;
   }
 
   // Tạo đường dẫn CSS chính xác tới phần tử, ví dụ: body > div:nth-child(3) > table:nth-child(1)
@@ -227,11 +255,7 @@
       tabs.forEach(t => { if (!state.tables.includes(t.table)) openTables.add(t.table); });
     }
     if (!styleOnly) {
-      const sel = doc.getSelection();
-      const caret = sel && sel.rangeCount ? sel.anchorNode : null;
-      const editIdx = caret ? tabs.findIndex(t => t.header.contains(caret)) : -1;
-      state.editingHeaderIndex = editIdx;
-      state.wasHeaderOpen = editIdx >= 0 && openTables.has(tabs[editIdx].table);
+      noteEditingHeader(doc, state, tabs);
       state.children = Array.from(doc.body.children);
       state.tables = tabs.map(t => t.table);
       state.openKeys = new Set(keys.filter((k, i) => openTables.has(tabs[i].table)));
@@ -250,6 +274,23 @@
     if (style.textContent !== css) style.textContent = css;
 
     if (!styleOnly) updateToolbar(doc, tabs);
+  }
+
+  // Ghi nhớ tab đang được sửa tên (con trỏ nằm trong hàng tiêu đề)
+  function noteEditingHeader(doc, state, tabs) {
+    const caret = caretNode(doc);
+    const index = caret ? tabs.findIndex(t => t.header.contains(caret)) : -1;
+    state.editingHeaderIndex = index;
+    state.wasHeaderOpen = index >= 0 && openTables.has(tabs[index].table);
+  }
+
+  // Chỉ con trỏ đổi chỗ, nội dung không đổi: cập nhật tab đang sửa tên và cảnh báo sai cú pháp, không vẽ lại CSS (v2.7.4)
+  function onCaretMoved(doc) {
+    const state = doc._hrvBar && doc._hrvBar._state;
+    if (!state) return;
+    const tabs = findTabs(doc);
+    noteEditingHeader(doc, state, tabs);
+    updateToolbar(doc, tabs); // tự bỏ qua khi các nút và cảnh báo không đổi
   }
 
   // ---------------------------------------------------------------------------
@@ -440,7 +481,7 @@
     const allOpen = items.length > 0 && items.every(i => i.isOpen);
 
     // Chỉ vẽ lại khi có gì đó thay đổi, để thanh công cụ không nháy hay giật khi đang gõ
-    const signature = JSON.stringify([items.map(i => [i.tab.title, i.isOpen, i.isEmpty]), broken.map(b => b.text)]);
+    const signature = JSON.stringify([items.map(i => [i.tab.title, i.isOpen, i.isEmpty]), broken.map(b => [b.text, b.nth])]);
     if (bar._signature === signature) return;
     bar._signature = signature;
     const savedPanel = bar._addPanel && bar._addPanel.isConnected ? bar._addPanel : null;
@@ -460,9 +501,11 @@
       bar.appendChild(chip);
     });
 
-    broken.forEach(({ table, text }) => {
+    broken.forEach(({ text, nth }) => {
       const chip = button(`❌ Sai cú pháp: "${text}"`, 'chip-error', () => {
-        table.scrollIntoView({ behavior: 'smooth', block: 'start' });
+        // Tìm lại bảng lúc bấm: Haravan nạp lại nội dung thì bảng lúc vẽ nút đã bị gỡ khỏi trang (v2.7.4)
+        const current = suspectTabs(doc, findTabs(doc)).find(b => b.text === text && b.nth === nth);
+        if (current) current.table.scrollIntoView({ behavior: 'smooth', block: 'start' });
       });
       chip.title = 'Bảng này không được nhận là tab. Viết đúng: #tab:Tên tab (liền, có dấu hai chấm)';
       bar.appendChild(chip);
@@ -885,11 +928,33 @@
     }
   }
 
-  // Ô ảnh có cần sửa không: nhiều đoạn ảnh, có <br>, hoặc (vừa chèn ảnh) có dòng trống ở đầu ô
+  // <br> kẹp giữa 2 ảnh (bỏ qua khoảng trắng và <br> liền kề)
+  function isBrBetweenImages(br) {
+    let prev = br.previousSibling;
+    let next = br.nextSibling;
+    while (prev && isBlank(prev)) prev = prev.previousSibling;
+    while (next && isBlank(next)) next = next.nextSibling;
+    return !!(prev && next && isImage(prev) && isImage(next));
+  }
+
+  // Ô ảnh có thật sự cần sửa không: 2 đoạn ảnh liền nhau, <br> kẹp giữa 2 ảnh, hoặc (vừa chèn ảnh) dòng trống ở đầu ô.
+  // Phải khớp đúng việc mergeCell sẽ làm: trả true mà không sửa gì thì sinh ra điểm Hoàn tác thừa (v2.7.4).
   function needsMerge(cell, added) {
-    const blocks = Array.from(cell.children);
-    return blocks.filter(isImageBlock).length > 1 || !!cell.querySelector('br') ||
-      (added && blocks.length > 1 && isEmptyBlock(blocks[0]) && blocks.some(isImageBlock));
+    let afterImages = false; // phần tử có nội dung gần nhất là một đoạn ảnh
+    let seenContent = false;
+    let emptyFirst = false;  // có dòng trống ở đầu ô
+    for (const node of cell.childNodes) {
+      if (isImageBlock(node)) {
+        if (afterImages || (added && !seenContent && emptyFirst)) return true;
+        afterImages = seenContent = true;
+      } else if (isBlank(node) || isEmptyBlock(node)) {
+        if (!seenContent && isBlock(node)) emptyFirst = true;
+      } else {
+        afterImages = false;
+        seenContent = true;
+      }
+    }
+    return Array.from(cell.querySelectorAll('br')).some(isBrBetweenImages);
   }
 
   // Trả về đoạn ảnh vừa được gộp (nếu có).
@@ -928,14 +993,9 @@
     });
     // Xóa dấu xuống dòng <br> kẹp giữa 2 ảnh
     cell.querySelectorAll('br').forEach(br => {
-      let prev = br.previousSibling;
-      let next = br.nextSibling;
-      while (prev && isBlank(prev)) prev = prev.previousSibling;
-      while (next && isBlank(next)) next = next.nextSibling;
-      if (prev && next && isImage(prev) && isImage(next)) {
-        merged = merged || br.parentElement;
-        br.remove();
-      }
+      if (!isBrBetweenImages(br)) return;
+      merged = merged || br.parentElement;
+      br.remove();
     });
     return merged;
   }
@@ -981,7 +1041,8 @@
     doc.body.dispatchEvent(new Event('input', { bubbles: true }));
   }
 
-  // Ghi nhận lúc anh bấm Hoàn tác / Làm lại (để không tự gộp ảnh ngay sau đó)
+  // Ghi nhận lúc anh bấm Hoàn tác / Làm lại (để không tự gộp ảnh ngay sau đó).
+  // Gọi lại nhiều lần được: chỉ gắn phần chưa gắn.
   function watchUndo(doc) {
     const { mce, cke } = editorsOf(doc);
     const mark = editorDoc => {
@@ -993,13 +1054,15 @@
         mce._hrvUndoWatched = true;
         mce.on('Undo Redo', () => mark(mce.getDoc()));
       }
-      if (cke && !cke._hrvUndoWatched) {
-        cke._hrvUndoWatched = true;
-        // CKEditor 4 phát 'afterUndo' / 'afterRedo' trên chính lệnh (nút bấm và phím Ctrl+Z / Ctrl+Y đều đi qua lệnh)
-        const undo = cke.getCommand('undo');
-        const redo = cke.getCommand('redo');
-        if (undo) undo.on('afterUndo', () => mark(cke.document && cke.document.$));
-        if (redo) redo.on('afterRedo', () => mark(cke.document && cke.document.$));
+      if (cke) {
+        // CKEditor 4 phát 'afterUndo' / 'afterRedo' trên chính lệnh (nút bấm và phím Ctrl+Z / Ctrl+Y đều đi qua lệnh).
+        // Đánh dấu trên từng lệnh, chỉ khi đã gắn được: lệnh chưa có thì lần quét sau thử lại (v2.7.4)
+        [['undo', 'afterUndo'], ['redo', 'afterRedo']].forEach(([name, event]) => {
+          const command = cke.getCommand(name);
+          if (!command || command._hrvWatched) return;
+          command.on(event, () => mark(cke.document && cke.document.$));
+          command._hrvWatched = true;
+        });
       }
     } catch (e) { /* bỏ qua */ }
   }
@@ -1036,7 +1099,9 @@
   // ---------------------------------------------------------------------------
   // Tìm khung soạn thảo (iframe có body sửa được) và gắn vào
   // ---------------------------------------------------------------------------
-  function attach(iframe) {
+  // early: gọi ngay từ sự kiện của CKEditor, lúc nó còn đang nạp nội dung. Khi đó chỉ gập tab (CSS) và vẽ thanh công cụ;
+  // phần có thể sửa nội dung (gộp ảnh, dọn data-hrv-*) để lần vẽ đầy đủ sau 150ms, khi CKEditor đã nạp xong.
+  function attach(iframe, early) {
     let doc;
     try { doc = iframe.contentDocument; } catch (e) { return; } // iframe khác domain
     // Theo dõi theo <body>: CKEditor viết lại cả trang trong iframe khi nạp nội dung mới
@@ -1074,31 +1139,92 @@
     doc._hrvGuards.forEach(([name, fn]) => doc.addEventListener(name, fn, true));
 
     // Vẽ lại khi nội dung thay đổi (gõ chữ, dán bảng, đổi sản phẩm...)
-    let timer;
+    const body = doc.body;
+    let timer = 0; // khác 0: đang chờ lần vẽ đầy đủ
+    let caretTimer = 0;
     const renderSoon = () => {
       clearTimeout(timer);
-      timer = setTimeout(() => render(doc), 150);
+      timer = setTimeout(() => { timer = 0; render(doc); }, 150);
     };
-    new MutationObserver(records => {
+    const onChanged = records => {
+      watcher.tabs = null;
       // Thêm / xóa phần tử: vẽ lại CSS ngay (observer chạy trước khi trình duyệt vẽ màn hình) để tab đóng không nháy mở.
       // Việc sửa nội dung (gộp ảnh...) và vẽ thanh công cụ vẫn chờ 150ms như cũ.
       if (records.some(r => r.type === 'childList')) render(doc, true);
       renderSoon();
-    }).observe(doc.body, { childList: true, subtree: true, characterData: true });
-    // Con trỏ rời khỏi bảng đang gõ dở thì mới hiện cảnh báo sai cú pháp
+    };
+    const observer = new MutationObserver(onChanged);
+    const watcher = {
+      tabs: null,
+      // Nội dung vừa đổi mà observer chưa kịp báo: bỏ danh sách tab đã nhớ. Lấy bản ghi ra thì observer không tự chạy nữa,
+      // nên hẹn chạy đúng lúc nó vẫn chạy (sau đoạn code hiện tại, trước khi trình duyệt vẽ màn hình)
+      sync() {
+        const records = observer.takeRecords();
+        if (!records.length) return;
+        watcher.tabs = null;
+        queueMicrotask(() => onChanged(records));
+      },
+    };
+    observer.observe(body, { childList: true, subtree: true, characterData: true });
+    watchers.set(body, watcher);
+    // Con trỏ rời khỏi bảng đang gõ dở thì mới hiện cảnh báo sai cú pháp.
+    // Đang chờ lần vẽ đầy đủ thì lần đó lo luôn (lùi lại như cũ); không thì chỉ cập nhật phần phụ thuộc con trỏ.
     // (gỡ bộ lắng nghe cũ: cùng một trang có thể được gắn lại nhiều lần khi đổi nội dung)
+    const onSelection = () => {
+      if (timer) return renderSoon();
+      clearTimeout(caretTimer);
+      caretTimer = setTimeout(() => { if (!timer && doc.body === body) onCaretMoved(doc); }, 150);
+    };
     doc.removeEventListener('selectionchange', doc._hrvOnSelection);
-    doc._hrvOnSelection = renderSoon;
-    doc.addEventListener('selectionchange', renderSoon);
+    doc._hrvOnSelection = onSelection;
+    doc.addEventListener('selectionchange', onSelection);
 
-    render(doc);
+    if (!early) return render(doc);
+    render(doc, true);
+    updateToolbar(doc, findTabs(doc));
+    renderSoon();
+  }
+
+  // CKEditor báo khung soạn thảo vừa sẵn sàng (mở sản phẩm, nạp nội dung mới, quay lại từ chế độ mã nguồn):
+  // gắn ngay, không chờ vòng quét 1,5 giây (v2.7.4). Lỗi ở đây không được làm hỏng việc nạp của CKEditor; vòng quét sẽ gắn lại.
+  function onEditorReady(editor) {
+    try {
+      const doc = editor.document && editor.document.$;
+      const iframe = doc && doc.defaultView && doc.defaultView.frameElement;
+      if (!iframe) return; // editor không dùng iframe (inline)
+      attach(iframe, true);
+      watchUndo(doc);
+    } catch (e) {
+      log.warn('Chưa gắn được ngay khi khung soạn thảo sẵn sàng, chờ vòng quét.', e);
+      if (editor.document) attachedBodies.delete(editor.document.$.body); // để vòng quét gắn lại từ đầu
+    }
+  }
+
+  const watchedEditors = new WeakSet();
+  let watchedCk = null;
+  function watchCkEditors() {
+    const ck = window.CKEDITOR;
+    if (!ck || !ck.on || !ck.instances) return; // trang chưa nạp CKEditor: lần quét sau thử lại
+    const watch = editor => {
+      if (watchedEditors.has(editor)) return;
+      watchedEditors.add(editor);
+      editor.on('contentDom', () => onEditorReady(editor));
+    };
+    if (watchedCk !== ck) {
+      watchedCk = ck;
+      ck.on('instanceCreated', e => watch(e.editor));
+      ck.on('instanceReady', e => onEditorReady(e.editor));
+    }
+    Object.values(ck.instances).forEach(watch);
   }
 
   function scan() {
-    document.querySelectorAll('iframe').forEach(attach);
+    watchCkEditors();
+    document.querySelectorAll('iframe').forEach(iframe => attach(iframe));
     // Gỡ thanh công cụ của editor đã bị đóng
     document.querySelectorAll('.' + BAR_CLASS).forEach(bar => {
       if (!bar._iframe || !bar._iframe.isConnected) bar.remove();
+      else if (bar._iframe.contentDocument) watchUndo(bar._iframe.contentDocument); // lần trước chưa gắn được thì thử lại
     });
   }
 
