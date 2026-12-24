@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Haravan - Thu gọn bảng #tab: trong trình soạn thảo
 // @namespace    https://haravan.com/
-// @version      2.7.4
+// @version      2.7.5
 // @description  Gập bảng #tab: cho dễ sửa, thêm nhanh tab / blockslide, tự xếp ảnh blockslide thành 1 hàng ngang, định dạng tiêu đề xanh và dọn định dạng rác.
 // @author       Antigravity
 // @match        *://*.myharavan.com/*
@@ -15,12 +15,60 @@
 (function () {
   'use strict';
 
-  // ==HRV-LOI v1== Khối lõi dùng chung của các script Haravan. KHÔNG sửa tay ở đây:
+  // ==HRV-LOI v2== Khối lõi dùng chung của các script Haravan. KHÔNG sửa tay ở đây:
   // sửa file loi/hrv-loi.js rồi chạy `node cong-cu/dong-bo-loi.js` để chép vào mọi script (test V5 tự kiểm).
   const HRV = (() => {
     const html = document.documentElement;
     const LOCK = 'data-hrv-busy'; // cờ chung giữa các script (Q-17): tên script đang thao tác hộ trên Haravan
+    // Selector của Haravan mà từ 2 tool trở lên dùng (Q-20d). Mỗi cái một chuỗi đã đo, KHÔNG thêm selector dự phòng (Q-14, Q-21):
+    // Haravan đổi giao diện thì tool phải dừng / báo, không được bấm hay ghi nhầm chỗ.
+    const SEL = {
+      PRODUCT: '.ui-product-photo',                // khung Hình ảnh sản phẩm (H-7)
+      ITEM: '.sortable-item',                      // một ô ảnh (H-9)
+      PHOTO_BOX: '.ui-product-photo-box',          // khung ảnh trong ô, nơi vẽ dấu chọn (H-9)
+      OVERLAY: '.product-photo-hover-overlay',     // lớp phủ 3 nút trên ô ảnh, ẩn lúc chọn (H-9)
+      ACTION: '.photo-overlay-actions__link',      // 3 nút trên ô ảnh theo thứ tự: xem, ALT, thùng rác (H-9)
+      HEAD: '.ui-information-head',                // phần tiêu đề của khung (H-9)
+      DIALOG: '.omni-modal .modal',                // hộp thoại của Haravan (H-9, H-13)
+      DIALOG_TITLE_EL: '.modal-title',             // tiêu đề trong hộp (H-9, H-13)
+      NAME: '.title-header',                       // tên sản phẩm ở đầu trang (H-10)
+      EDITOR_WRAP: '#editorWrapperIframe',         // khung bọc trình soạn thảo mô tả; #cke_editorN nằm trong (H-14)
+    };
+    // Ghi Console có tiền tố tên script: ghi('Haravan Upload').warn('...').
+    // errorOnce: mỗi nội dung lỗi chỉ ghi 1 lần (cho code chạy lặp mỗi nhịp, để không làm đầy Console).
+    const ghi = (ten) => {
+      const daGhi = new Set();
+      const error = (...a) => console.error(`[${ten}]`, ...a);
+      return {
+        warn: (...a) => console.warn(`[${ten}]`, ...a),
+        error,
+        errorOnce(e) {
+          const k = String((e && e.message) || e);
+          if (daGhi.has(k) || daGhi.size >= 20) return;
+          daGhi.add(k);
+          error(e);
+        },
+      };
+    };
+    // Trả về hàm kiểm: gọi trong vòng quét của script, trả true đúng 1 lần mỗi khi địa chỉ trang (pathname) đổi.
+    // Admin Haravan chuyển trang không tải lại, nên script phải tự nhận ra.
+    const theoDoiTrang = () => {
+      let trang = location.pathname;
+      return () => {
+        if (location.pathname === trang) return false;
+        trang = location.pathname;
+        return true;
+      };
+    };
+    // Cờ chung: khoa(ten) chỉ đặt khi chưa ai giữ (trả true nếu vừa đặt); moKhoa(ten) chỉ gỡ cờ của chính ten.
+    const khoa = (ten) => {
+      if (html.hasAttribute(LOCK)) return false;
+      html.setAttribute(LOCK, ten);
+      return true;
+    };
+    const moKhoa = (ten) => { if (html.getAttribute(LOCK) === ten) html.removeAttribute(LOCK); };
     return {
+      SEL, ghi, theoDoiTrang, khoa, moKhoa,
       // Chỉ chạy 1 bản trên mỗi trang (phòng khi lỡ cài script 2 lần trong Tampermonkey).
       // Trả false nếu đã có bản khác đang chạy; ngược lại ghi số phiên bản lên <html> và trả true.
       chayMotBan(attr, ten, version) {
@@ -31,47 +79,91 @@
         html.setAttribute(attr, version);
         return true;
       },
+      // Nhận diện trang admin theo đường dẫn: /admin/… (cũ) hoặc /store/<shop>/… (admin.haravan.com, H-18)
+      trang: {
+        // Mã sản phẩm (chuỗi số) nếu là trang sửa một sản phẩm đã lưu; '' nếu không phải (danh sách, trang Thêm sản phẩm, nhóm sản phẩm…)
+        sanPham: (path = location.pathname) => (/^\/(?:admin|store\/[^/]+)\/products\/(\d+)\/?$/.exec(path) || [])[1] || '',
+        // true nếu là trang Danh sách sản phẩm (H-16)
+        danhSach: (path = location.pathname) => /^\/(?:admin|store\/[^/]+)\/products\/?$/.test(path),
+      },
       sleep: (ms) => new Promise((r) => setTimeout(r, ms)),
-      // Gọi fn mỗi 100ms tới khi nó trả giá trị "có", tối đa ms. Đếm theo đồng hồ, không theo số vòng (Q-18).
-      async until(fn, ms) {
-        for (const end = Date.now() + ms; Date.now() < end; await new Promise((r) => setTimeout(r, 100))) {
+      // Gọi fn mỗi `step` ms (mặc định 100) tới khi nó trả giá trị "có", tối đa ms. Đếm theo đồng hồ, không theo số vòng (Q-18).
+      // step ngắn chỉ để nhận ra sớm hơn thứ hiện nhanh trên trang (hộp thoại mở); không dùng để rút ngắn các mốc chờ Haravan (Q-13, Q-21).
+      async until(fn, ms, step = 100) {
+        for (const end = Date.now() + ms; Date.now() < end; await new Promise((r) => setTimeout(r, step))) {
           const v = fn();
           if (v) return v;
         }
         return fn();
       },
-      // Cờ chung: dangKhoa() = tên script đang giữ cờ ('' nếu không ai giữ).
-      // khoa(ten) chỉ đặt khi chưa ai giữ (trả true nếu vừa đặt); moKhoa(ten) chỉ gỡ cờ của chính ten.
+      // dangKhoa() = tên script đang giữ cờ chung ('' nếu không ai giữ)
       dangKhoa: () => html.getAttribute(LOCK) || '',
-      khoa(ten) {
-        if (html.hasAttribute(LOCK)) return false;
-        html.setAttribute(LOCK, ten);
-        return true;
+      // Giữ cờ chung trong lúc fn chạy (fn bắt đầu ngay, không chờ nhịp sau) và luôn gỡ khi fn xong hoặc lỗi.
+      // Trả false và KHÔNG chạy fn nếu đã có script giữ cờ; trả true khi fn chạy xong; fn lỗi thì ném tiếp lỗi đó.
+      async voiKhoa(ten, fn) {
+        if (!khoa(ten)) return false;
+        try { await fn(); return true; } finally { moKhoa(ten); }
       },
-      moKhoa(ten) {
-        if (html.getAttribute(LOCK) === ten) html.removeAttribute(LOCK);
+      // Nhịp vẽ của tool: gọi paint ngay bây giờ, ngay khi chuyển trang, ngay khi tab hiện lại, và đều đặn mỗi `ms` để dự phòng
+      // (Haravan vẽ lại không báo trước). paint lỗi thì nhịp vẫn chạy tiếp, mỗi lỗi ghi Console 1 lần.
+      // Tab đang ẩn thì nghỉ, trừ khi dangChay() báo tool đang chạy tác vụ.
+      nhip(paint, { ms = 500, log = ghi('Haravan'), dangChay = () => false } = {}) {
+        const ve = () => { try { paint(); } catch (e) { log.errorOnce(e); } };
+        const nhipDap = () => { if (!document.hidden || dangChay()) ve(); };
+        let url = location.href, hen = 0;
+        const xemUrl = () => {
+          if (location.href === url) return;
+          url = location.href;
+          // chờ Haravan chạy xong đoạn code chuyển trang; nhiều lần đổi liền nhau thì vẽ 1 lần
+          if (!hen) hen = setTimeout(() => { hen = 0; nhipDap(); }, 0);
+        };
+        if (window.navigation && window.navigation.addEventListener) window.navigation.addEventListener('currententrychange', xemUrl);
+        else { // trình duyệt chưa có Navigation API; không sửa history.pushState của trang
+          window.addEventListener('popstate', xemUrl);
+          setInterval(xemUrl, 200);
+        }
+        document.addEventListener('visibilitychange', () => { if (!document.hidden) nhipDap(); });
+        setInterval(nhipDap, ms);
+        ve();
       },
-      // Trả về hàm kiểm: gọi trong vòng quét của script, trả true đúng 1 lần mỗi khi địa chỉ trang (pathname) đổi.
-      // Admin Haravan chuyển trang không tải lại, nên script phải tự nhận ra.
-      theoDoiTrang() {
-        let trang = location.pathname;
+      // Tự khám selector: trả về hàm để gọi trong nhịp vẽ. Đang ở trang phù hợp (trang() đúng) mà quá `ms` vẫn có chỗ chưa hiện lần nào
+      // thì ghi Console 1 lần mỗi lần vào trang, để tool không "mất nút im lặng" khi Haravan đổi giao diện. Chỉ đọc, không tìm chỗ thay thế.
+      // can: { 'tên dễ hiểu': 'selector' }. Thời gian cộng dồn theo từng nhịp (tối đa 2 giây / nhịp) nên không tính lúc tab ẩn.
+      kham({ log, trang, can, ms = 10000 }) {
+        const doiTrang = theoDoiTrang();
+        let thieu = Object.keys(can), cho = 0, truoc = Date.now(), daBao = false;
         return () => {
-          if (location.pathname === trang) return false;
-          trang = location.pathname;
-          return true;
+          const now = Date.now(), qua = Math.min(Math.max(now - truoc, 0), 2000);
+          truoc = now;
+          if (doiTrang()) { thieu = Object.keys(can); cho = 0; daBao = false; return; } // nhịp này trang cũ có thể còn trên màn hình: chưa xét
+          if (daBao || !thieu.length || !trang()) return;
+          cho += qua;
+          thieu = thieu.filter((k) => !document.querySelector(can[k]));
+          if (!thieu.length || cho < ms) return;
+          daBao = true;
+          log.warn(`Đã chờ ${Math.round(ms / 1000)} giây mà không thấy: ${thieu.map((k) => `${k} (${can[k]})`).join('; ')}. ` +
+            'Nút hoặc chức năng của script ở đó sẽ không có. Tải lại trang; nếu vẫn vậy thì có thể Haravan đã đổi giao diện, báo người phụ trách script.');
         };
       },
-      // Ghi Console có tiền tố tên script: ghi('Haravan Upload').warn('...')
-      ghi: (ten) => ({
-        warn: (...a) => console.warn(`[${ten}]`, ...a),
-        error: (...a) => console.error(`[${ten}]`, ...a),
-      }),
+      // CKEditor của khung mô tả, null nếu chưa có. Không tìm theo tên 'editor1': Haravan chuyển trang không tải lại, sang sản phẩm
+      // thứ 2 thì instance là editor2, editor3… (đo 16/12/2026, H-14). Tìm instance có khung nằm trong EDITOR_WRAP.
+      editorMoTa() {
+        const khung = document.querySelector(SEL.EDITOR_WRAP), all = window.CKEDITOR && window.CKEDITOR.instances;
+        if (!khung || !all) return null;
+        return Object.values(all).find((e) => e && e.container && e.container.$ && khung.contains(e.container.$)) || null;
+      },
+      // Gán giá trị cho ô nhập (input / textarea) của Haravan qua setter gốc rồi phát input, để Haravan nhận (H-13, H-17)
+      ganGiaTri(el, val) {
+        const P = el instanceof HTMLTextAreaElement ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype;
+        Object.getOwnPropertyDescriptor(P, 'value').set.call(el, val);
+        el.dispatchEvent(new Event('input', { bubbles: true }));
+      },
     };
   })();
   // ==/HRV-LOI==
 
   // Chỉ chạy 1 bản trên mỗi trang (phòng khi lỡ cài script 2 lần trong Tampermonkey)
-  const VERSION = '2.7.4'; // Phải trùng @version ở trên (Q-8; test V1 tự kiểm)
+  const VERSION = '2.7.5'; // Phải trùng @version ở trên (Q-8; test V1 tự kiểm)
   const RUNNING = 'data-hrv-tab-script';
   if (!HRV.chayMotBan(RUNNING, 'Haravan Tab', VERSION)) return;
   const log = HRV.ghi('Haravan Tab');
@@ -675,7 +767,7 @@
       // Giữ nguyên link, xuống dòng, chữ nghiêng… của đoạn (v2.7.1; v2.7.0 dùng textContent nên mất hết)
       while (block.firstChild) strong.appendChild(block.firstChild);
     } else {
-      const nameEl = document.querySelector('.title-header');
+      const nameEl = document.querySelector(HRV.SEL.NAME);
       const prod = nameEl ? nameEl.textContent.replace(/\s+/g, ' ').trim() : '';
       strong.textContent = 'Giới thiệu cơ bản về : ' + prod;
     }
@@ -1218,7 +1310,11 @@
     Object.values(ck.instances).forEach(watch);
   }
 
+  // Trang sản phẩm mà mãi chưa gắn được thanh nút nào thì ghi Console (tìm chính thanh của script, vì khung soạn thảo có thể là loại khác)
+  const kham = HRV.kham({ log, trang: () => HRV.trang.sanPham(), can: { 'khung soạn thảo mô tả để gắn thanh nút': '.' + BAR_CLASS } });
+
   function scan() {
+    kham();
     watchCkEditors();
     document.querySelectorAll('iframe').forEach(iframe => attach(iframe));
     // Gỡ thanh công cụ của editor đã bị đóng
@@ -1228,6 +1324,5 @@
     });
   }
 
-  setInterval(scan, 1500);
-  scan();
+  HRV.nhip(scan, { log, ms: 1500 });
 })();

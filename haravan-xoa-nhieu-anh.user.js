@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Haravan - Xóa nhiều ảnh sản phẩm
 // @namespace    https://haravan.com/
-// @version      1.3.2
+// @version      1.3.3
 // @description  Chọn nhiều ảnh trong khung "Hình ảnh sản phẩm" rồi xóa một lượt, thay vì bấm xóa và xác nhận từng ảnh.
 // @author       Antigravity
 // @match        *://*.myharavan.com/admin
@@ -17,12 +17,60 @@
 (function () {
   'use strict';
 
-  // ==HRV-LOI v1== Khối lõi dùng chung của các script Haravan. KHÔNG sửa tay ở đây:
+  // ==HRV-LOI v2== Khối lõi dùng chung của các script Haravan. KHÔNG sửa tay ở đây:
   // sửa file loi/hrv-loi.js rồi chạy `node cong-cu/dong-bo-loi.js` để chép vào mọi script (test V5 tự kiểm).
   const HRV = (() => {
     const html = document.documentElement;
     const LOCK = 'data-hrv-busy'; // cờ chung giữa các script (Q-17): tên script đang thao tác hộ trên Haravan
+    // Selector của Haravan mà từ 2 tool trở lên dùng (Q-20d). Mỗi cái một chuỗi đã đo, KHÔNG thêm selector dự phòng (Q-14, Q-21):
+    // Haravan đổi giao diện thì tool phải dừng / báo, không được bấm hay ghi nhầm chỗ.
+    const SEL = {
+      PRODUCT: '.ui-product-photo',                // khung Hình ảnh sản phẩm (H-7)
+      ITEM: '.sortable-item',                      // một ô ảnh (H-9)
+      PHOTO_BOX: '.ui-product-photo-box',          // khung ảnh trong ô, nơi vẽ dấu chọn (H-9)
+      OVERLAY: '.product-photo-hover-overlay',     // lớp phủ 3 nút trên ô ảnh, ẩn lúc chọn (H-9)
+      ACTION: '.photo-overlay-actions__link',      // 3 nút trên ô ảnh theo thứ tự: xem, ALT, thùng rác (H-9)
+      HEAD: '.ui-information-head',                // phần tiêu đề của khung (H-9)
+      DIALOG: '.omni-modal .modal',                // hộp thoại của Haravan (H-9, H-13)
+      DIALOG_TITLE_EL: '.modal-title',             // tiêu đề trong hộp (H-9, H-13)
+      NAME: '.title-header',                       // tên sản phẩm ở đầu trang (H-10)
+      EDITOR_WRAP: '#editorWrapperIframe',         // khung bọc trình soạn thảo mô tả; #cke_editorN nằm trong (H-14)
+    };
+    // Ghi Console có tiền tố tên script: ghi('Haravan Upload').warn('...').
+    // errorOnce: mỗi nội dung lỗi chỉ ghi 1 lần (cho code chạy lặp mỗi nhịp, để không làm đầy Console).
+    const ghi = (ten) => {
+      const daGhi = new Set();
+      const error = (...a) => console.error(`[${ten}]`, ...a);
+      return {
+        warn: (...a) => console.warn(`[${ten}]`, ...a),
+        error,
+        errorOnce(e) {
+          const k = String((e && e.message) || e);
+          if (daGhi.has(k) || daGhi.size >= 20) return;
+          daGhi.add(k);
+          error(e);
+        },
+      };
+    };
+    // Trả về hàm kiểm: gọi trong vòng quét của script, trả true đúng 1 lần mỗi khi địa chỉ trang (pathname) đổi.
+    // Admin Haravan chuyển trang không tải lại, nên script phải tự nhận ra.
+    const theoDoiTrang = () => {
+      let trang = location.pathname;
+      return () => {
+        if (location.pathname === trang) return false;
+        trang = location.pathname;
+        return true;
+      };
+    };
+    // Cờ chung: khoa(ten) chỉ đặt khi chưa ai giữ (trả true nếu vừa đặt); moKhoa(ten) chỉ gỡ cờ của chính ten.
+    const khoa = (ten) => {
+      if (html.hasAttribute(LOCK)) return false;
+      html.setAttribute(LOCK, ten);
+      return true;
+    };
+    const moKhoa = (ten) => { if (html.getAttribute(LOCK) === ten) html.removeAttribute(LOCK); };
     return {
+      SEL, ghi, theoDoiTrang, khoa, moKhoa,
       // Chỉ chạy 1 bản trên mỗi trang (phòng khi lỡ cài script 2 lần trong Tampermonkey).
       // Trả false nếu đã có bản khác đang chạy; ngược lại ghi số phiên bản lên <html> và trả true.
       chayMotBan(attr, ten, version) {
@@ -33,87 +81,186 @@
         html.setAttribute(attr, version);
         return true;
       },
+      // Nhận diện trang admin theo đường dẫn: /admin/… (cũ) hoặc /store/<shop>/… (admin.haravan.com, H-18)
+      trang: {
+        // Mã sản phẩm (chuỗi số) nếu là trang sửa một sản phẩm đã lưu; '' nếu không phải (danh sách, trang Thêm sản phẩm, nhóm sản phẩm…)
+        sanPham: (path = location.pathname) => (/^\/(?:admin|store\/[^/]+)\/products\/(\d+)\/?$/.exec(path) || [])[1] || '',
+        // true nếu là trang Danh sách sản phẩm (H-16)
+        danhSach: (path = location.pathname) => /^\/(?:admin|store\/[^/]+)\/products\/?$/.test(path),
+      },
       sleep: (ms) => new Promise((r) => setTimeout(r, ms)),
-      // Gọi fn mỗi 100ms tới khi nó trả giá trị "có", tối đa ms. Đếm theo đồng hồ, không theo số vòng (Q-18).
-      async until(fn, ms) {
-        for (const end = Date.now() + ms; Date.now() < end; await new Promise((r) => setTimeout(r, 100))) {
+      // Gọi fn mỗi `step` ms (mặc định 100) tới khi nó trả giá trị "có", tối đa ms. Đếm theo đồng hồ, không theo số vòng (Q-18).
+      // step ngắn chỉ để nhận ra sớm hơn thứ hiện nhanh trên trang (hộp thoại mở); không dùng để rút ngắn các mốc chờ Haravan (Q-13, Q-21).
+      async until(fn, ms, step = 100) {
+        for (const end = Date.now() + ms; Date.now() < end; await new Promise((r) => setTimeout(r, step))) {
           const v = fn();
           if (v) return v;
         }
         return fn();
       },
-      // Cờ chung: dangKhoa() = tên script đang giữ cờ ('' nếu không ai giữ).
-      // khoa(ten) chỉ đặt khi chưa ai giữ (trả true nếu vừa đặt); moKhoa(ten) chỉ gỡ cờ của chính ten.
+      // dangKhoa() = tên script đang giữ cờ chung ('' nếu không ai giữ)
       dangKhoa: () => html.getAttribute(LOCK) || '',
-      khoa(ten) {
-        if (html.hasAttribute(LOCK)) return false;
-        html.setAttribute(LOCK, ten);
-        return true;
+      // Giữ cờ chung trong lúc fn chạy (fn bắt đầu ngay, không chờ nhịp sau) và luôn gỡ khi fn xong hoặc lỗi.
+      // Trả false và KHÔNG chạy fn nếu đã có script giữ cờ; trả true khi fn chạy xong; fn lỗi thì ném tiếp lỗi đó.
+      async voiKhoa(ten, fn) {
+        if (!khoa(ten)) return false;
+        try { await fn(); return true; } finally { moKhoa(ten); }
       },
-      moKhoa(ten) {
-        if (html.getAttribute(LOCK) === ten) html.removeAttribute(LOCK);
+      // Nhịp vẽ của tool: gọi paint ngay bây giờ, ngay khi chuyển trang, ngay khi tab hiện lại, và đều đặn mỗi `ms` để dự phòng
+      // (Haravan vẽ lại không báo trước). paint lỗi thì nhịp vẫn chạy tiếp, mỗi lỗi ghi Console 1 lần.
+      // Tab đang ẩn thì nghỉ, trừ khi dangChay() báo tool đang chạy tác vụ.
+      nhip(paint, { ms = 500, log = ghi('Haravan'), dangChay = () => false } = {}) {
+        const ve = () => { try { paint(); } catch (e) { log.errorOnce(e); } };
+        const nhipDap = () => { if (!document.hidden || dangChay()) ve(); };
+        let url = location.href, hen = 0;
+        const xemUrl = () => {
+          if (location.href === url) return;
+          url = location.href;
+          // chờ Haravan chạy xong đoạn code chuyển trang; nhiều lần đổi liền nhau thì vẽ 1 lần
+          if (!hen) hen = setTimeout(() => { hen = 0; nhipDap(); }, 0);
+        };
+        if (window.navigation && window.navigation.addEventListener) window.navigation.addEventListener('currententrychange', xemUrl);
+        else { // trình duyệt chưa có Navigation API; không sửa history.pushState của trang
+          window.addEventListener('popstate', xemUrl);
+          setInterval(xemUrl, 200);
+        }
+        document.addEventListener('visibilitychange', () => { if (!document.hidden) nhipDap(); });
+        setInterval(nhipDap, ms);
+        ve();
       },
-      // Trả về hàm kiểm: gọi trong vòng quét của script, trả true đúng 1 lần mỗi khi địa chỉ trang (pathname) đổi.
-      // Admin Haravan chuyển trang không tải lại, nên script phải tự nhận ra.
-      theoDoiTrang() {
-        let trang = location.pathname;
+      // Tự khám selector: trả về hàm để gọi trong nhịp vẽ. Đang ở trang phù hợp (trang() đúng) mà quá `ms` vẫn có chỗ chưa hiện lần nào
+      // thì ghi Console 1 lần mỗi lần vào trang, để tool không "mất nút im lặng" khi Haravan đổi giao diện. Chỉ đọc, không tìm chỗ thay thế.
+      // can: { 'tên dễ hiểu': 'selector' }. Thời gian cộng dồn theo từng nhịp (tối đa 2 giây / nhịp) nên không tính lúc tab ẩn.
+      kham({ log, trang, can, ms = 10000 }) {
+        const doiTrang = theoDoiTrang();
+        let thieu = Object.keys(can), cho = 0, truoc = Date.now(), daBao = false;
         return () => {
-          if (location.pathname === trang) return false;
-          trang = location.pathname;
-          return true;
+          const now = Date.now(), qua = Math.min(Math.max(now - truoc, 0), 2000);
+          truoc = now;
+          if (doiTrang()) { thieu = Object.keys(can); cho = 0; daBao = false; return; } // nhịp này trang cũ có thể còn trên màn hình: chưa xét
+          if (daBao || !thieu.length || !trang()) return;
+          cho += qua;
+          thieu = thieu.filter((k) => !document.querySelector(can[k]));
+          if (!thieu.length || cho < ms) return;
+          daBao = true;
+          log.warn(`Đã chờ ${Math.round(ms / 1000)} giây mà không thấy: ${thieu.map((k) => `${k} (${can[k]})`).join('; ')}. ` +
+            'Nút hoặc chức năng của script ở đó sẽ không có. Tải lại trang; nếu vẫn vậy thì có thể Haravan đã đổi giao diện, báo người phụ trách script.');
         };
       },
-      // Ghi Console có tiền tố tên script: ghi('Haravan Upload').warn('...')
-      ghi: (ten) => ({
-        warn: (...a) => console.warn(`[${ten}]`, ...a),
-        error: (...a) => console.error(`[${ten}]`, ...a),
-      }),
+      // CKEditor của khung mô tả, null nếu chưa có. Không tìm theo tên 'editor1': Haravan chuyển trang không tải lại, sang sản phẩm
+      // thứ 2 thì instance là editor2, editor3… (đo 16/12/2026, H-14). Tìm instance có khung nằm trong EDITOR_WRAP.
+      editorMoTa() {
+        const khung = document.querySelector(SEL.EDITOR_WRAP), all = window.CKEDITOR && window.CKEDITOR.instances;
+        if (!khung || !all) return null;
+        return Object.values(all).find((e) => e && e.container && e.container.$ && khung.contains(e.container.$)) || null;
+      },
+      // Gán giá trị cho ô nhập (input / textarea) của Haravan qua setter gốc rồi phát input, để Haravan nhận (H-13, H-17)
+      ganGiaTri(el, val) {
+        const P = el instanceof HTMLTextAreaElement ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype;
+        Object.getOwnPropertyDescriptor(P, 'value').set.call(el, val);
+        el.dispatchEvent(new Event('input', { bubbles: true }));
+      },
     };
   })();
   // ==/HRV-LOI==
 
-  const VERSION = '1.3.2'; // Phải trùng @version ở trên (Q-8; test V3 tự kiểm)
+  // ==HRV-CHON-ANH v1== Khối chọn ảnh dùng chung của tool ALT ảnh và tool Xóa nhiều ảnh (cần khối HRV-LOI đứng trước). KHÔNG sửa tay ở đây:
+  // sửa file loi/hrv-chon-anh.js rồi chạy `node cong-cu/dong-bo-loi.js` để chép vào 2 script đó (test V5 tự kiểm).
+  // Khối này chỉ lo việc chọn; không bấm nút nào của Haravan, không ghi, không xóa.
+  const CHON = (() => {
+    const { PRODUCT, ITEM } = HRV.SEL;
+    const picked = new Set(); // id ô ảnh đã chọn: "<src>#<thứ tự trong các ô cùng src>" (chọn riêng được 2 ô trùng file)
+    let anchor = '';          // mốc cho Shift+bấm: id của ô vừa bấm thường gần nhất (theo ảnh, không theo vị trí); '' = chưa có mốc
+    const product = () => document.querySelector(PRODUCT);
+    const key = (item) => { const img = item.querySelector('img'); return (img && img.getAttribute('src')) || ''; };
+    const items = () => { const p = product(); return p ? [...p.querySelectorAll(ITEM)].filter((it) => key(it)) : []; };
+    // Gắn chỉ số thứ tự trong nhóm cùng src cho từng ô ảnh, để 2 ô trùng file có id riêng
+    const slots = (list = items()) => {
+      const seen = new Map();
+      return list.map((it) => {
+        const src = key(it), thu = seen.get(src) || 0;
+        seen.set(src, thu + 1);
+        return { it, src, thu, id: `${src}#${thu}` };
+      });
+    };
+    const doi = (id) => { picked.has(id) ? picked.delete(id) : picked.add(id); };
+    // Bấm vào một ô ảnh; trả true nếu lựa chọn đã được xử lý
+    function bam(item, shift) {
+      const sl = slots();
+      const bi = sl.findIndex((s) => s.it === item);
+      if (bi < 0) return false;
+      const ai = anchor ? sl.findIndex((s) => s.id === anchor) : -1; // ô mốc còn trên trang không (theo src + thứ tự)
+      if (shift && ai >= 0) { // cả dải từ mốc tới ô vừa bấm nhận trạng thái của ô mốc; mốc giữ nguyên
+        const on = picked.has(anchor);
+        for (let i = Math.min(ai, bi); i <= Math.max(ai, bi); i++) on ? picked.add(sl[i].id) : picked.delete(sl[i].id);
+      } else { // bấm thường (hoặc Shift khi chưa có mốc / mốc đã mất): đổi trạng thái ô này, ô này thành mốc
+        doi(sl[bi].id);
+        anchor = sl[bi].id;
+      }
+      return true;
+    }
+    return {
+      picked, product, key, items, slots,
+      boMoc() { anchor = ''; },
+      chonHet() { anchor = ''; for (const s of slots()) picked.add(s.id); },
+      boHet() { anchor = ''; picked.clear(); },
+      daoChon() { anchor = ''; for (const s of slots()) doi(s.id); },
+      // Ảnh không còn trên trang thì bỏ khỏi danh sách chọn
+      boAnhMat(sl) {
+        const live = new Set(sl.map((s) => s.id));
+        for (const id of [...picked]) if (!live.has(id)) picked.delete(id);
+      },
+      // Gắn / gỡ thuộc tính mark trên từng ô ảnh cho khớp lựa chọn; on = false thì gỡ hết
+      danhDau(mark, on, sl) {
+        const p = product(), idByEl = new Map(sl.map((s) => [s.it, s.id]));
+        if (p) for (const it of p.querySelectorAll(ITEM)) it.toggleAttribute(mark, on && picked.has(idByEl.get(it)));
+      },
+      // mode() khác '' : lượt bấm / kéo thật của người dùng lên ô ảnh bị chặn, không tới Haravan (không kéo đổi chỗ, không mở nút nào).
+      // mode() là 'pick': bấm vào ảnh là chọn / bỏ chọn, xong thì gọi doiChon(). Lượt bấm của chính script (không isTrusted) thì cho qua.
+      nghe(mode, doiChon) {
+        const guard = (e) => {
+          if (!mode() || !e.isTrusted) return;
+          const item = e.target.closest && e.target.closest(ITEM);
+          if (!item || !item.closest(PRODUCT)) return;
+          e.preventDefault();
+          e.stopImmediatePropagation();
+          if (mode() === 'pick' && e.type === 'click' && key(item) && bam(item, e.shiftKey)) doiChon();
+        };
+        for (const type of ['click', 'dblclick', 'mousedown', 'pointerdown', 'dragstart']) document.addEventListener(type, guard, true);
+      },
+    };
+  })();
+  // ==/HRV-CHON-ANH==
+
+  const VERSION = '1.3.3'; // Phải trùng @version ở trên (Q-8; test V3 tự kiểm)
   const RUNNING = 'data-hrv-delete-script';
   if (!HRV.chayMotBan(RUNNING, 'Haravan Xóa ảnh', VERSION)) return;
 
   // Script không gọi máy chủ. Với mỗi ảnh đã chọn, nó bấm hộ đúng 2 nút của Haravan:
   // nút thùng rác trên ảnh, rồi nút "Xóa" trong hộp "Xóa hình ảnh", và chờ ảnh biến mất mới làm ảnh kế.
   // Ảnh được nhớ theo địa chỉ (src), không theo vị trí, vì sau mỗi lần xóa Haravan vẽ lại danh sách.
-  const PRODUCT = '.ui-product-photo';              // khung Hình ảnh sản phẩm (H-7)
-  const ITEM = '.sortable-item';                    // một ô ảnh (H-9)
-  const ACTION = '.photo-overlay-actions__link';    // 3 nút trên ảnh: xem, ALT, thùng rác (nút cuối)
-  const DIALOG = '.omni-modal .modal';              // hộp thoại của Haravan
+  // Selector dùng chung với tool khác lấy từ HRV.SEL trong khối lõi (Q-20d)
+  const { PRODUCT, ITEM, PHOTO_BOX, OVERLAY, ACTION, HEAD, DIALOG, DIALOG_TITLE_EL } = HRV.SEL; // ACTION: 3 nút xem, ALT, thùng rác (nút cuối)
+  const DIALOG_YES = '.modal-footer .btn-danger';   // nút "Xóa" trong hộp (H-9)
   const DIALOG_TITLE = 'Xóa hình ảnh';
   const MODE = 'data-hrv-del-mode';                 // gắn lên <html>: pick = đang chọn, run = đang xóa
   const MARK = 'data-hrv-del';                      // gắn lên ô ảnh đã chọn
   const OPEN_MS = 3000;    // chờ hộp "Xóa hình ảnh" hiện
+  const OPEN_STEP = 30;    // nhịp kiểm lúc chờ hộp hiện (chỉ để thấy hộp sớm hơn)
   const GONE_MS = 30000;   // chờ Haravan xóa xong một ảnh
   const ARM_MS = 5000;     // nút "Bấm lần nữa" tự trở lại sau 5 giây
   const { sleep, until } = HRV;
   const log = HRV.ghi('Haravan Xóa ảnh');
   const pageChanged = HRV.theoDoiTrang();
 
-  const picked = new Set(); // id ô ảnh đã chọn: "<src>#<thứ tự trong các ô cùng src>" (v1.3.0: chọn riêng được 2 ô trùng file)
+  const { picked, product, key, items, slots } = CHON; // khối chọn ảnh dùng chung: picked = id "<src>#<thứ tự>" của các ô đang chọn
   let mode = '';            // '' | 'pick' | 'run'
   let stop = false;         // người dùng bấm Dừng
   let armedAt = 0;          // lúc bấm "Xóa N ảnh" lần 1 (0 = chưa bấm)
   let note = null;          // { text, kind } dòng báo trên thanh
-  let anchor = null;        // mốc cho Shift+bấm (v1.2.0): { src, thu, id } của ô vừa bấm thường gần nhất (theo ảnh, không theo vị trí)
   let bar = null, sig = '';
   let banner = null;        // thanh báo nổi lúc đang xóa (v1.3.1), nằm trên lớp phủ của hộp thoại Haravan
 
-  const product = () => document.querySelector(PRODUCT);
-  const key = (item) => { const img = item.querySelector('img'); return (img && img.getAttribute('src')) || ''; };
-  const items = () => { const p = product(); return p ? [...p.querySelectorAll(ITEM)].filter(key) : []; };
-  // Gắn chỉ số thứ tự trong nhóm cùng src cho từng ô ảnh, để 2 ô trùng file có id riêng
-  const slots = (list = items()) => {
-    const seen = new Map();
-    return list.map((it) => {
-      const src = key(it), thu = seen.get(src) || 0;
-      seen.set(src, thu + 1);
-      return { it, src, thu, id: `${src}#${thu}` };
-    });
-  };
   const count = (k) => items().filter((it) => key(it) === k).length;
   // Script khác (upload nhiều ảnh) đang gửi ảnh vào Haravan
   const uploading = () => { const who = HRV.dangKhoa(); return !!who && who !== 'xoa'; };
@@ -121,9 +268,9 @@
   const style = document.createElement('style');
   style.textContent = `
     [${MODE}] ${PRODUCT} ${ITEM} { cursor: pointer; }
-    [${MODE}] ${PRODUCT} .product-photo-hover-overlay { display: none !important; }
-    ${PRODUCT} ${ITEM}[${MARK}] .ui-product-photo-box { position: relative; }
-    ${PRODUCT} ${ITEM}[${MARK}] .ui-product-photo-box::after { content: '✓'; position: absolute; inset: 0; z-index: 2; pointer-events: none;
+    [${MODE}] ${PRODUCT} ${OVERLAY} { display: none !important; }
+    ${PRODUCT} ${ITEM}[${MARK}] ${PHOTO_BOX} { position: relative; }
+    ${PRODUCT} ${ITEM}[${MARK}] ${PHOTO_BOX}::after { content: '✓'; position: absolute; inset: 0; z-index: 2; pointer-events: none;
       display: flex; align-items: center; justify-content: center; border: 3px solid #dc2626; background: rgba(220, 38, 38, .35);
       color: #fff; font: bold 32px/1 system-ui, sans-serif; text-shadow: 0 0 4px #7f1d1d; }
     .hrv-delete-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 8px; font: 13px/1.4 system-ui, sans-serif; }
@@ -145,12 +292,9 @@
   function setMode(m) {
     mode = m;
     armedAt = 0;
-    anchor = null;
+    CHON.boMoc();
     if (!m) picked.clear();
     m ? document.documentElement.setAttribute(MODE, m) : document.documentElement.removeAttribute(MODE);
-    // Đang xóa thì giữ cờ chung để script upload không gửi ảnh chen vào; hết xóa (xong, dừng, lỗi) thì trả cờ
-    if (m === 'run') HRV.khoa('xoa');
-    else HRV.moKhoa('xoa');
   }
 
   function say(text, kind) {
@@ -183,8 +327,11 @@
     if (msg.textContent !== t) msg.textContent = t;
   }
 
-  // Vẽ lại dấu chọn trên ảnh và thanh nút. Chạy sau mỗi thao tác và mỗi 0,5 giây (Haravan vẽ lại trang bất cứ lúc nào)
+  const kham = HRV.kham({ log, trang: () => HRV.trang.sanPham(), can: { 'khung Hình ảnh sản phẩm': PRODUCT } });
+
+  // Vẽ lại dấu chọn trên ảnh và thanh nút. Chạy sau mỗi thao tác và theo HRV.nhip (ngay khi chuyển trang và mỗi 0,5 giây)
   function paint() {
+    kham();
     paintBanner();
     if (pageChanged()) { // sang trang khác trong admin: lựa chọn và dòng báo của trang trước không còn đúng
       if (mode === 'pick') setMode('');
@@ -198,12 +345,8 @@
     }
     const list = items();
     const sl = slots(list);
-    if (mode === 'pick') { // ảnh không còn trên trang thì bỏ khỏi danh sách chọn
-      const live = new Set(sl.map((s) => s.id));
-      for (const k of [...picked]) if (!live.has(k)) picked.delete(k);
-    }
-    const idByEl = new Map(sl.map((s) => [s.it, s.id]));
-    for (const it of p.querySelectorAll(ITEM)) it.toggleAttribute(MARK, !!mode && picked.has(idByEl.get(it)));
+    if (mode === 'pick') CHON.boAnhMat(sl);
+    CHON.danhDau(MARK, !!mode, sl);
     if (armedAt && Date.now() - armedAt > ARM_MS) armedAt = 0;
 
     if (!bar) {
@@ -212,7 +355,7 @@
       bar.title = 'Script Xóa nhiều ảnh v' + VERSION;
     }
     if (!bar.isConnected) { // đặt cuối phần tiêu đề "Hình ảnh sản phẩm"; không có thì đặt ngay trên khung ảnh
-      const head = p.parentElement && p.parentElement.querySelector('.ui-information-head');
+      const head = p.parentElement && p.parentElement.querySelector(HEAD);
       head ? head.appendChild(bar) : p.before(bar);
       sig = '';
     }
@@ -243,17 +386,17 @@
     } else if (mode === 'pick') {
       const all = sl.length > 0 && picked.size === sl.length;
       btn(all ? 'Bỏ chọn tất cả' : 'Chọn tất cả', () => {
-        armedAt = 0; say(''); anchor = null;
-        all ? picked.clear() : sl.forEach((s) => picked.add(s.id));
+        armedAt = 0; say('');
+        all ? CHON.boHet() : CHON.chonHet();
       });
       const inv = btn('Đảo chọn', () => {
-        armedAt = 0; say(''); anchor = null;
-        for (const s of sl) picked.has(s.id) ? picked.delete(s.id) : picked.add(s.id);
+        armedAt = 0; say('');
+        CHON.daoChon();
       });
       inv.disabled = !sl.length;
       const del = btn(armedAt ? `Bấm lần nữa để xóa ${picked.size} ảnh (không khôi phục được)` : `Xóa ${picked.size} ảnh đã chọn`, () => {
         if (uploading()) return;
-        if (!armedAt) { armedAt = Date.now(); say(''); return; }
+        if (!armedAt || Date.now() - armedAt > ARM_MS) { armedAt = Date.now(); say(''); return; } // quá hạn mà nhịp vẽ chưa kịp trả nút về (tab vừa ẩn): tính là lần 1
         if (Date.now() - armedAt < 500) return; // bấm đúp không tính là xác nhận
         run();
       }, 'danger');
@@ -276,8 +419,11 @@
   }
 
   // Xóa lần lượt các ảnh đã chọn, theo thứ tự trên trang
-  async function run() {
-    if (uploading()) return;
+  // Giữ cờ chung suốt lúc xóa để script upload không gửi ảnh chen vào; luôn gỡ khi xong, dừng hay lỗi (Q-17)
+  function run() {
+    if (!uploading()) HRV.voiKhoa('xoa', xoaDangKhoa);
+  }
+  async function xoaDangKhoa() {
     const jobs = slots().filter((s) => picked.has(s.id)).map(({ src, thu, id }) => ({ src, thu, id }));
     const path = location.pathname;
     const removedBySrc = new Map();
@@ -314,9 +460,9 @@
         if (!acts.length) return halt('Không tìm thấy nút xóa của Haravan trên ảnh.', 'error');
         const before = count(j.src);
         acts[acts.length - 1].click();
-        const dlg = await until(() => document.querySelector(DIALOG), OPEN_MS);
-        const title = dlg && dlg.querySelector('.modal-title');
-        const yes = dlg && dlg.querySelector('.modal-footer .btn-danger');
+        const dlg = await until(() => document.querySelector(DIALOG), OPEN_MS, OPEN_STEP);
+        const title = dlg && dlg.querySelector(DIALOG_TITLE_EL);
+        const yes = dlg && dlg.querySelector(DIALOG_YES);
         // Không đúng hộp "Xóa hình ảnh" thì không bấm gì trong đó (Haravan có thể đã đổi giao diện)
         if (!dlg) return halt('Haravan không hiện hộp "Xóa hình ảnh" nên script dừng.', 'error');
         if (!title || title.textContent.trim() !== DIALOG_TITLE || !yes) return halt('Hộp thoại Haravan vừa mở không phải hộp "Xóa hình ảnh" nên script dừng, không bấm gì. Anh tự đóng hộp đó.', 'error');
@@ -343,33 +489,12 @@
     }
   }
 
-  // Đang chọn: bấm vào ảnh là chọn / bỏ chọn, không kéo đổi chỗ và không mở nút nào của Haravan.
-  // Đang xóa: chặn người dùng bấm vào ảnh. Lượt bấm của chính script (không isTrusted) thì cho qua.
-  function guard(e) {
-    if (!mode || !e.isTrusted) return;
-    const item = e.target.closest && e.target.closest(ITEM);
-    if (!item || !item.closest(PRODUCT)) return;
-    e.preventDefault();
-    e.stopImmediatePropagation();
-    const k = key(item);
-    if (mode !== 'pick' || e.type !== 'click' || !k) return;
-    const sl = slots();
-    const bi = sl.findIndex((s) => s.it === item);
-    if (bi < 0) return;
-    const ai = anchor ? sl.findIndex((s) => s.id === anchor.id) : -1; // ô mốc còn trên trang không (theo src + thứ tự)
-    if (e.shiftKey && ai >= 0) { // cả dải từ mốc tới ô vừa bấm nhận trạng thái của ô mốc; mốc giữ nguyên. Chỉ đổi lựa chọn, không bao giờ tự xóa
-      const on = picked.has(anchor.id);
-      for (let i = Math.min(ai, bi); i <= Math.max(ai, bi); i++) on ? picked.add(sl[i].id) : picked.delete(sl[i].id);
-    } else { // bấm thường (hoặc Shift khi chưa có mốc / mốc đã mất): đổi trạng thái ô này, ô này thành mốc
-      const id = sl[bi].id;
-      picked.has(id) ? picked.delete(id) : picked.add(id);
-      anchor = { src: sl[bi].src, thu: sl[bi].thu, id };
-    }
+  // Đang chọn: bấm vào ảnh là chọn / bỏ chọn (chỉ đổi lựa chọn, không bao giờ tự xóa); đang xóa: chặn lượt bấm lên ảnh (khối CHON)
+  CHON.nghe(() => mode, () => {
     armedAt = 0;
     say('');
     paint();
-  }
-  for (const type of ['click', 'dblclick', 'mousedown', 'pointerdown', 'dragstart']) document.addEventListener(type, guard, true);
+  });
 
   // Phím Escape trong chế độ chọn: lần 1 hủy chờ xác nhận xóa (nếu đang chờ), lần 2 thoát chế độ chọn
   document.addEventListener('keydown', (e) => {
@@ -401,6 +526,5 @@
     e.returnValue = '';
   });
 
-  setInterval(paint, 500);
-  paint();
+  HRV.nhip(paint, { log, dangChay: () => mode === 'run' });
 })();
