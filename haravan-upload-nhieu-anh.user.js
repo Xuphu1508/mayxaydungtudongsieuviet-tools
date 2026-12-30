@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Haravan - Upload nhiều ảnh cùng lúc
 // @namespace    https://haravan.com/
-// @version      1.4.4
+// @version      1.4.5
 // @description  Bỏ giới hạn 10 ảnh mỗi lần upload (tự chia đợt) và chèn ảnh vào mô tả đúng thứ tự đã chọn.
 // @author       Antigravity
 // @match        *://*.myharavan.com/admin
@@ -164,7 +164,7 @@
   })();
   // ==/HRV-LOI==
 
-  const VERSION = '1.4.4'; // Phải trùng @version ở trên (Q-8; test V2 tự kiểm)
+  const VERSION = '1.4.5'; // Phải trùng @version ở trên (Q-8; test V2 tự kiểm)
   const RUNNING = 'data-hrv-upload-script';
   if (!HRV.chayMotBan(RUNNING, 'Haravan Upload', VERSION)) return;
 
@@ -176,6 +176,8 @@
   //   - Khung kéo-thả khác (nếu có) thì để Haravan tự xử lý như cũ.
   // Script dừng gửi (và báo số ảnh đã gửi) khi: khung bị đóng, trang chuyển sang địa chỉ khác,
   // Haravan tải quá 2 phút, hoặc không thấy Haravan bắt đầu tải đợt vừa gửi.
+  // Các lượt chọn không chồng lên nhau (v1.4.5): Haravan còn bận thì chờ xong mới gửi; đang gửi, hoặc Haravan đang bận,
+  // mà chọn thêm ảnh vào cùng khung thì lượt đó xếp hàng sau, kể cả khi ít ảnh.
   const MAX = 10;
   const ZONE = '.file-upload-drop';                     // khung kéo-thả của Haravan
   const { PRODUCT } = HRV.SEL;                          // Ảnh sản phẩm (dùng chung, Q-20d)
@@ -189,7 +191,9 @@
   const { until } = HRV;
   const log = HRV.ghi('Haravan Upload');
   let queue = Promise.resolve();
-  let active = 0; // số lượt chọn ảnh chưa gửi xong
+  const pending = []; // các lượt chọn ảnh chưa gửi xong, theo thứ tự chọn
+  let failed = []; // các lượt bị dừng giữa chừng từ lúc hàng đợi bắt đầu: { job, text, kind, more, again };
+  // more = số ảnh của các lượt đã xếp sau ở cùng khung nên cũng bỏ; again = sau đó người dùng đã chọn ảnh lại vào khung này
   let locked = false; // cờ chung (Q-17) đang do chính script này đặt: không đè, không gỡ cờ của script khác
   let stopReq = false; // người dùng bấm nút Dừng trên hộp tiến độ
 
@@ -212,6 +216,13 @@
     return w;
   }
 
+  // true khi Haravan đã hết bận liên tục REST_MS
+  function rested(host, w) {
+    if (busy(host)) { w.restAt = 0; return false; }
+    if (!w.restAt) w.restAt = Date.now();
+    return Date.now() - w.restAt >= REST_MS;
+  }
+
   // Chờ thấy Haravan bắt đầu tải rồi chờ tải xong (đếm theo đồng hồ thực Date.now, không bị lệch khi chuyển tab). Trả về:
   //   'ok'     = đã tải xong (hết bận liên tục REST_MS)
   //   'closed' = khung đã đóng trong lúc chờ, không biết đợt vừa gửi đã vào đủ chưa
@@ -222,12 +233,7 @@
       const started = await until(() => !host.isConnected || w.seen || busy(host), SEE_MS);
       if (!host.isConnected) return 'closed';
       if (!started) return 'unseen';
-      const done = await until(() => {
-        if (!host.isConnected) return true;
-        if (busy(host)) { w.restAt = 0; return false; }
-        if (!w.restAt) w.restAt = Date.now();
-        return Date.now() - w.restAt >= REST_MS;
-      }, IDLE_MS);
+      const done = await until(() => !host.isConnected || rested(host, w), IDLE_MS);
       if (!host.isConnected) return 'closed';
       return done ? 'ok' : 'late';
     } finally {
@@ -235,9 +241,22 @@
     }
   }
 
+  // Trước khi gửi: Haravan còn đang tải ảnh của lượt trước (lượt nó tự xử lý) thì chờ xong. Trả false nếu quá 2 phút vẫn bận.
+  // Bấm Dừng, đóng khung hay chuyển trang thì thôi chờ ngay (feed tự kiểm lại lý do)
+  async function waitFree(host, path) {
+    const w = watchBusy(host);
+    try {
+      return await until(() => stopReq || !host.isConnected || location.pathname !== path || rested(host, w), IDLE_MS);
+    } finally {
+      w.stop();
+    }
+  }
+
   // Dòng báo tiến độ ở góc trái dưới màn hình (nằm ngoài khung của Haravan)
   let box = null, boxText = null, stopBtn = null, hideTimer = 0;
+  let last = null; // dòng báo gần nhất { text, kind }
   function show(text, kind) {
+    last = { text, kind };
     if (!box || !box.isConnected) {
       box = document.createElement('div');
       box.className = 'hrv-upload-progress';
@@ -275,6 +294,7 @@
     if (k === 'warn' || k === 'error') log.warn(text);
   }
 
+  // Gửi một lượt; trả true nếu gửi đủ, còn lại là đã dừng giữa chừng (đã báo lý do).
   // job: { zone, host, size, path, files, skipped } ghi lại ngay lúc người dùng chọn ảnh (khi tới lượt, khung có thể đã bị vẽ lại)
   async function feed({ zone, host, size, path, files, skipped }) {
     const name = host.matches(PRODUCT) ? 'Ảnh sản phẩm' : 'Chèn hình';
@@ -282,6 +302,10 @@
     const skipNote = skipped ? ` (bỏ qua ${skipped} file không phải ảnh)` : '';
     for (let i = 0, n = 1; i < files.length; i += size, n++) {
       const sent = `đã gửi ${i}/${files.length} ảnh`;
+      if (!stopReq && location.pathname === path && host.isConnected && busy(host)) {
+        show(`Đang chờ Haravan tải xong ảnh trước đó rồi mới gửi ${files.length - i} ảnh…`);
+        if (!(await waitFree(host, path))) return show(`Haravan bận quá 2 phút với ảnh trước đó nên script dừng, chưa gửi ${files.length - i} ảnh. Kiểm tra mạng rồi chọn lại các ảnh đó.`, 'error');
+      }
       if (stopReq) return show(`Đã dừng (${sent}).`, 'warn');
       // Admin Haravan chuyển trang không tải lại: khung ảnh có thể vẫn còn nhưng đã là của sản phẩm khác
       if (location.pathname !== path) return show(`Đã dừng vì trang đã chuyển (${sent}).`, 'warn');
@@ -316,6 +340,44 @@
         (left ? `; còn ${left} ảnh sau đó chưa gửi, chọn lại các ảnh đó.` : '.'), 'error');
     }
     show(`Đã gửi xong ${files.length} ảnh${skipNote}.`, 'done');
+    return true;
+  }
+
+  // Hai lượt vào cùng một khung của cùng một trang: phải gửi lần lượt để giữ thứ tự
+  const samePlace = (a, b) => a.path === b.path && a.size === b.size && (a.host === b.host || a.size === MAX); // Ảnh sản phẩm: khung có thể bị vẽ lại
+  const failText = (f) => f.text + (f.more ? ` ${f.more} ảnh chọn thêm sau đó cũng chưa gửi.` : '');
+  async function runJob(job) {
+    if (job.dropped) return; // lượt trước ở cùng khung đã dừng, dòng báo đã tính cả ảnh của lượt này
+    let ok = false;
+    try { ok = await feed(job); } catch (err) {
+      log.error(err);
+      show('Script gặp lỗi nên đã dừng gửi ảnh. Xem Console (F12) và báo lại.', 'error');
+    }
+    if (ok === true) return;
+    // Các lượt đã xếp hàng sau ở cùng khung cũng bỏ: gửi tiếp thì sai thứ tự. Lượt chọn từ lúc này trở đi là chọn lại, vẫn gửi
+    const f = { job, text: last.text, kind: last.kind, more: 0, again: false };
+    for (const j of pending) if (j !== job && !j.dropped && samePlace(j, job)) { j.dropped = true; f.more += j.files.length; }
+    failed.push(f);
+    if (f.more) show(failText(f), f.kind);
+  }
+
+  // Hàng đợi vừa hết: lượt nào bị dừng mà dòng báo đã bị lượt ở khung khác che thì báo lại, để không tưởng là đã gửi đủ
+  function reportFailed() {
+    const list = failed;
+    failed = [];
+    if (!list.length || (list.length === 1 && last.text === failText(list[0]))) return;
+    show(list.map((f) => `Lượt trước (${f.job.size === MAX ? 'Ảnh sản phẩm' : 'Chèn hình'}${f.job.path === location.pathname ? '' : ', ở trang trước'}): ${failText(f)}` +
+      (f.again ? ' Sau đó đã có lượt chọn khác vào khung này: xem ảnh đã đủ chưa rồi hãy chọn lại, để không bị trùng.' : '')).join(' '),
+    list.some((f) => f.kind === 'error') ? 'error' : 'warn');
+  }
+
+  // Báo về lượt vừa chọn nhưng không nhận. Đang gửi lượt khác thì ghép vào dòng tiến độ, để nút Dừng vẫn còn
+  function notice(text) {
+    const run = pending.length && last && !last.kind && (last.run || last.text);
+    if (!run) return show(text, 'warn');
+    log.warn(text);
+    show(`${run} · ${text}`);
+    last.run = run; // dòng tiến độ gốc: báo thêm lần nữa thì không nối dài mãi
   }
 
   function intercept(e) {
@@ -333,32 +395,32 @@
       e.preventDefault();
       e.stopImmediatePropagation();
       input.value = '';
-      return show('Script khác đang thao tác trên ảnh sản phẩm nên chưa nhận ảnh mới. Chờ xong rồi chọn lại ảnh.', 'warn');
+      return notice('Script khác đang thao tác trên ảnh sản phẩm nên chưa nhận ảnh mới. Chờ xong rồi chọn lại ảnh.');
     }
-    if (files.length <= size) return; // Haravan tự xử lý được
+    const place = { host: zone.closest(HOST), size, path: location.pathname };
+    for (const f of failed) if (samePlace(f.job, place)) f.again = true;
+    // Ít ảnh thì Haravan tự xử lý được, trừ khi phải chờ lượt trước (của script hoặc Haravan đang tải dở)
+    if (files.length <= size && !pending.some((j) => samePlace(j, place)) && !busy(place.host)) return;
     e.preventDefault();
     e.stopImmediatePropagation();
     const allFiles = [...files];
     const valid = allFiles.filter(isImageFile);
     const skipped = allFiles.length - valid.length;
     input.value = ''; // để chọn lại đúng các file đó lần sau vẫn được
-    if (!valid.length) return show(`Không có file ảnh hợp lệ nào (đã bỏ qua ${skipped} file không phải ảnh).`, 'warn');
-    const job = { zone, host: zone.closest(HOST), size, path: location.pathname, files: valid, skipped };
-    if (!active) stopReq = false;
-    active++;
+    if (!valid.length) return notice(`Không có file ảnh hợp lệ nào (đã bỏ qua ${skipped} file không phải ảnh).`);
+    const job = { zone, ...place, files: valid, skipped };
+    if (!pending.length) stopReq = false;
+    pending.push(job);
     if (HRV.khoa('upload')) locked = true;
     queue = queue
-      .then(() => feed(job))
-      .catch((err) => {
-        log.error(err);
-        show('Script gặp lỗi nên đã dừng gửi ảnh. Xem Console (F12) và báo lại.', 'error');
-      })
+      .then(() => runJob(job))
+      .catch((err) => log.error(err)) // hàng đợi không được kẹt, dù lỗi gì
       .finally(() => {
-        if (--active) return;
+        pending.shift(); // luôn là job này: các lượt chạy đúng thứ tự xếp hàng
+        if (pending.length) return;
         stopReq = false;
-        if (!locked) return;
-        locked = false;
-        HRV.moKhoa('upload');
+        if (locked) { locked = false; HRV.moKhoa('upload'); }
+        reportFailed();
       });
   }
 
@@ -370,7 +432,7 @@
   document.addEventListener('drop', intercept, true);
   // Đóng hoặc tải lại trang khi còn ảnh chưa gửi thì trình duyệt hỏi lại
   window.addEventListener('beforeunload', (e) => {
-    if (!active) return;
+    if (!pending.length) return;
     e.preventDefault();
     e.returnValue = '';
   });

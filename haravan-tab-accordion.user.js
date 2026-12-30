@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Haravan - Thu gọn bảng #tab: trong trình soạn thảo
 // @namespace    https://haravan.com/
-// @version      2.7.5
+// @version      2.7.6
 // @description  Gập bảng #tab: cho dễ sửa, thêm nhanh tab / blockslide, tự xếp ảnh blockslide thành 1 hàng ngang, định dạng tiêu đề xanh và dọn định dạng rác.
 // @author       Antigravity
 // @match        *://*.myharavan.com/*
@@ -163,7 +163,7 @@
   // ==/HRV-LOI==
 
   // Chỉ chạy 1 bản trên mỗi trang (phòng khi lỡ cài script 2 lần trong Tampermonkey)
-  const VERSION = '2.7.5'; // Phải trùng @version ở trên (Q-8; test V1 tự kiểm)
+  const VERSION = '2.7.6'; // Phải trùng @version ở trên (Q-8; test V1 tự kiểm)
   const RUNNING = 'data-hrv-tab-script';
   if (!HRV.chayMotBan(RUNNING, 'Haravan Tab', VERSION)) return;
   const log = HRV.ghi('Haravan Tab');
@@ -606,7 +606,7 @@
     const actions = document.createElement('span');
     actions.className = 'actions';
     const greenBtn = button('🎨 Tiêu đề xanh', 'fmt-green', () => formatGreenHeading(doc));
-    greenBtn.title = 'Định dạng đoạn hiện tại (hoặc chèn mẫu ở dòng trống) theo kiểu tiêu đề xanh căn giữa 15px in đậm (#27ae60). Hoàn tác bằng Ctrl+Z.';
+    greenBtn.title = 'Định dạng đoạn hiện tại (hoặc chèn mẫu ở dòng trống) theo kiểu tiêu đề xanh căn giữa 15px, đậm và nghiêng (#27ae60). Bấm lên tiêu đề xanh cũ bị to bè để sửa lại. Hoàn tác bằng Ctrl+Z.';
     const cleanBtn = button('🧹 Dọn định dạng', 'fmt-clean', () => cleanFormatting(doc));
     cleanBtn.title = 'Xóa font/màu/nền rác khi dán từ Word hoặc web khác (chỉ vùng đang bôi đen; Ctrl+A để dọn cả bài). Giữ nguyên bảng #tab:, ảnh và tiêu đề xanh #27ae60. Hoàn tác bằng Ctrl+Z.';
     actions.append(
@@ -697,7 +697,7 @@
   }
 
   // ---------------------------------------------------------------------------
-  // 🎨 Tiêu đề xanh (#27ae60, 15px, căn giữa, in đậm) & 🧹 Dọn định dạng rác (v2.7.0)
+  // 🎨 Tiêu đề xanh (#27ae60, 15px, căn giữa, đậm nghiêng) & 🧹 Dọn định dạng rác (v2.7.0)
   // ---------------------------------------------------------------------------
   function isGreenHeading(p) {
     if (!p || p.tagName !== 'P') return false;
@@ -707,6 +707,27 @@
     if (!colored) return false;
     const c = (colored.style.color || '').replace(/\s+/g, '').toLowerCase();
     return c === GREEN_COLOR || c === 'rgb(39,174,96)';
+  }
+
+  // Tiêu đề xanh đã đúng mẫu: cả dòng nằm trong đúng 1 lớp đậm và 1 lớp nghiêng, 1 màu, 1 cỡ chữ 15px, không có font / độ đậm lạ.
+  // Bản tới 2.7.5 bọc thêm <strong> quanh chữ vốn đã đậm: 2 lớp đậm lồng nhau thì trình duyệt vẽ nét 900, chữ to bè trong khung soạn thảo (v2.7.6)
+  function isCleanHeading(p) {
+    if (!isGreenHeading(p)) return false;
+    const bold = p.querySelectorAll('strong, b'), italic = p.querySelectorAll('em, i'), styled = [...p.querySelectorAll('[style]')];
+    return bold.length === 1 && italic.length === 1 && bold[0].textContent.trim() === p.textContent.trim() && italic[0].textContent.trim() === p.textContent.trim() &&
+      styled.filter(el => el.style.color).length === 1 && styled.filter(el => el.style.fontSize).map(el => el.style.fontSize).join() === '15px' &&
+      !p.querySelector('font') && !styled.some(el => el.style.fontFamily || el.style.fontWeight || el.style.fontStyle);
+  }
+
+  // Bỏ định dạng chữ có sẵn trong đoạn trước khi bọc theo mẫu (đậm, nghiêng, màu, cỡ, font); giữ link, xuống dòng, gạch chân (v2.7.6)
+  function stripTextFormat(root) {
+    for (const el of [...root.querySelectorAll('*')]) {
+      if ([...el.attributes].some(a => a.name.startsWith('data-cke-') && a.name !== 'data-cke-saved-href')) continue; // đồ của CKEditor (dấu trang, ảnh giả)
+      if (el.style) for (const k of ['color', 'font-size', 'font-family', 'font-weight', 'font-style', 'font']) el.style.removeProperty(k);
+      if (el.getAttribute('style') === '') el.removeAttribute('style');
+      if (/^(STRONG|B|EM|I|FONT)$/.test(el.tagName) || (el.tagName === 'SPAN' && !el.attributes.length)) el.replaceWith(...el.childNodes);
+    }
+    root.normalize();
   }
 
   // Bảng blockslide: hàng đầu ghi "#blockslide…"
@@ -752,8 +773,8 @@
     const convert = !!block && !block.closest('li') && !slideAround(block) &&
       !block.querySelector('img, iframe, video, embed, object, table');
     const hasText = convert && !!block.textContent.replace(INVISIBLE, '').trim();
-    // Bấm lại trên một tiêu đề xanh: không lồng thêm lớp định dạng (v2.7.1)
-    if (convert && isGreenHeading(block)) { showToast(doc, 'Đoạn này đã là tiêu đề xanh'); return; }
+    // Bấm lại trên một tiêu đề xanh đã đúng mẫu: không đổi gì (v2.7.1). Tiêu đề xanh bị lồng định dạng thì làm lại cho đúng (v2.7.6)
+    if (convert && isCleanHeading(block)) { showToast(doc, 'Đoạn này đã là tiêu đề xanh'); return; }
     saveUndoPoint(doc);
 
     const p = doc.createElement('p');
@@ -762,16 +783,19 @@
     s1.setAttribute('style', 'font-size:15px');
     const s2 = doc.createElement('span');
     s2.setAttribute('style', `color:${GREEN_COLOR}`);
+    const em = doc.createElement('em'); // mẫu tiêu đề của shop: xanh, căn giữa, 15px, đậm và nghiêng (v2.7.6)
     const strong = doc.createElement('strong');
     if (hasText) {
       // Giữ nguyên link, xuống dòng, chữ nghiêng… của đoạn (v2.7.1; v2.7.0 dùng textContent nên mất hết)
       while (block.firstChild) strong.appendChild(block.firstChild);
+      stripTextFormat(strong);
     } else {
       const nameEl = document.querySelector(HRV.SEL.NAME);
       const prod = nameEl ? nameEl.textContent.replace(/\s+/g, ' ').trim() : '';
       strong.textContent = 'Giới thiệu cơ bản về : ' + prod;
     }
-    s2.appendChild(strong);
+    em.appendChild(strong);
+    s2.appendChild(em);
     s1.appendChild(s2);
     p.appendChild(s1);
 

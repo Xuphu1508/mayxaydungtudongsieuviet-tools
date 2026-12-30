@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Haravan - Xem sản phẩm trên web / Sửa trong admin
 // @namespace    https://haravan.com/
-// @version      1.2.4
+// @version      1.2.5
 // @description  Admin: nút "Xem trên web" ở trang sửa SP và nút "↗" mở tab mới ở danh sách SP. Website: nút "Sửa trong admin" ở trang sản phẩm và nhóm sản phẩm.
 // @author       Antigravity
 // @match        *://*.myharavan.com/admin
@@ -166,7 +166,7 @@
   })();
   // ==/HRV-LOI==
 
-  const VERSION = '1.2.4'; // Phải trùng @version ở trên (Q-8; test V4 tự kiểm)
+  const VERSION = '1.2.5'; // Phải trùng @version ở trên (Q-8; test V4 tự kiểm)
   const RUNNING = 'data-hrv-view-script';
   if (!HRV.chayMotBan(RUNNING, 'Haravan Xem trên web', VERSION)) return;
   const log = HRV.ghi('Haravan Xem trên web');
@@ -285,7 +285,7 @@
   }
 
   // -------------------------------------------------------------------------
-  // Website: nút "Sửa trong admin" ở góc trái dưới trang SP / Nhóm SP; bài viết không có nút (H-11, H-15, H-21, Q-16)
+  // Website: nút "Sửa trong admin" ở góc phải trên (dưới thanh menu) của trang SP / Nhóm SP; bài viết không có nút (H-11, H-15, H-21, Q-16)
   // -------------------------------------------------------------------------
   async function web() {
     // Trỏ thẳng admin mới admin.haravan.com/store/<shop>/… (H-18, v1.2.2); địa chỉ cũ <shop>.myharavan.com/admin/… vẫn tự chuyển
@@ -310,8 +310,9 @@
     // Chờ ngắn tối đa 2,5 giây phòng khi Tampermonkey chạy trước khi trang ghi xong window.meta / Haravan.shop (v1.2.0)
     const href = await HRV.until(target, 2500);
     if (!href) return;
-    addStyle(`.hrv-admin-link { position: fixed; left: 10px; bottom: 10px; z-index: 2147483000; padding: 8px 12px; border-radius: 6px;
-      background: #1e40af; color: #fff !important; font: 600 13px/1.2 system-ui, sans-serif; text-decoration: none !important;
+    // top 134px: ngay dưới đầu trang dính của website, cao 124px (đo 30/12/2026, H-23), để không che giỏ hàng / ô tìm kiếm
+    addStyle(`.hrv-admin-link { position: fixed; right: 12px; top: 134px; z-index: 2147483000; padding: 12px 20px; border-radius: 8px;
+      background: #1e40af; color: #fff !important; font: 700 16px/1.25 system-ui, sans-serif; text-decoration: none !important;
       box-shadow: 0 2px 6px rgba(0, 0, 0, .35); opacity: .9; }
       .hrv-admin-link:hover { opacity: 1; }
       @media print { .hrv-admin-link { display: none; } }`);

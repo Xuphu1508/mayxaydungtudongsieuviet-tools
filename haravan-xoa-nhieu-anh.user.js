@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Haravan - Xóa nhiều ảnh sản phẩm
 // @namespace    https://haravan.com/
-// @version      1.3.3
+// @version      1.3.4
 // @description  Chọn nhiều ảnh trong khung "Hình ảnh sản phẩm" rồi xóa một lượt, thay vì bấm xóa và xác nhận từng ảnh.
 // @author       Antigravity
 // @match        *://*.myharavan.com/admin
@@ -232,7 +232,7 @@
   })();
   // ==/HRV-CHON-ANH==
 
-  const VERSION = '1.3.3'; // Phải trùng @version ở trên (Q-8; test V3 tự kiểm)
+  const VERSION = '1.3.4'; // Phải trùng @version ở trên (Q-8; test V3 tự kiểm)
   const RUNNING = 'data-hrv-delete-script';
   if (!HRV.chayMotBan(RUNNING, 'Haravan Xóa ảnh', VERSION)) return;
 
@@ -243,6 +243,7 @@
   const { PRODUCT, ITEM, PHOTO_BOX, OVERLAY, ACTION, HEAD, DIALOG, DIALOG_TITLE_EL } = HRV.SEL; // ACTION: 3 nút xem, ALT, thùng rác (nút cuối)
   const DIALOG_YES = '.modal-footer .btn-danger';   // nút "Xóa" trong hộp (H-9)
   const DIALOG_TITLE = 'Xóa hình ảnh';
+  const LOADING = `${PRODUCT} .loading-fileupload`; // vòng xoay lúc Haravan tải và xử lý ảnh (H-7, H-19)
   const MODE = 'data-hrv-del-mode';                 // gắn lên <html>: pick = đang chọn, run = đang xóa
   const MARK = 'data-hrv-del';                      // gắn lên ô ảnh đã chọn
   const OPEN_MS = 3000;    // chờ hộp "Xóa hình ảnh" hiện
@@ -264,6 +265,11 @@
   const count = (k) => items().filter((it) => key(it) === k).length;
   // Script khác (upload nhiều ảnh) đang gửi ảnh vào Haravan
   const uploading = () => { const who = HRV.dangKhoa(); return !!who && who !== 'xoa'; };
+  // Haravan đang tự tải / xử lý ảnh sản phẩm (lượt từ 10 ảnh trở xuống không có cờ của script upload). Chỉ kiểm trước khi bắt đầu xóa
+  const loading = () => !!document.querySelector(LOADING);
+  // Lý do chưa được xóa lúc này, '' nếu xóa được
+  const waitReason = () => (uploading() ? 'Script khác đang thao tác trên ảnh sản phẩm, chờ xong mới xóa được.'
+    : loading() ? 'Haravan đang tải ảnh lên, chờ xong mới xóa được.' : '');
 
   const style = document.createElement('style');
   style.textContent = `
@@ -359,7 +365,7 @@
       head ? head.appendChild(bar) : p.before(bar);
       sig = '';
     }
-    const wait = mode === 'pick' && uploading();
+    const wait = mode === 'pick' ? waitReason() : '';
     // Đang xóa thì dòng tiến độ, số ảnh đổi sau mỗi ảnh: chỉ đổi chữ, không vẽ lại thanh (v1.3.1: vẽ lại thì nút Dừng
     // bị thay bằng nút mới, lượt bấm đang dở bị mất và script xóa tiếp)
     const next = mode === 'run' ? 'run' : [mode, picked.size, list.length, !!armedAt, wait, note && note.kind + note.text].join('|');
@@ -395,12 +401,12 @@
       });
       inv.disabled = !sl.length;
       const del = btn(armedAt ? `Bấm lần nữa để xóa ${picked.size} ảnh (không khôi phục được)` : `Xóa ${picked.size} ảnh đã chọn`, () => {
-        if (uploading()) return;
+        if (waitReason()) return;
         if (!armedAt || Date.now() - armedAt > ARM_MS) { armedAt = Date.now(); say(''); return; } // quá hạn mà nhịp vẽ chưa kịp trả nút về (tab vừa ẩn): tính là lần 1
         if (Date.now() - armedAt < 500) return; // bấm đúp không tính là xác nhận
         run();
       }, 'danger');
-      del.disabled = !picked.size || wait;
+      del.disabled = !picked.size || !!wait;
       btn('Thoát', () => { setMode(''); say(''); });
     } else {
       const start = btn('🗑 Chọn ảnh để xóa', () => { setMode('pick'); say('Bấm vào từng ảnh để chọn.', 'run'); });
@@ -414,14 +420,14 @@
       bar.appendChild(s);
     };
     if (mode === 'pick') line('hrv-delete-hint', 'hint', 'Giữ Shift để chọn cả dải ảnh. Bấm Esc để thoát.');
-    if (wait) line('hrv-delete-wait', 'warn', 'Script khác đang thao tác trên ảnh sản phẩm, chờ xong mới xóa được.');
+    if (wait) line('hrv-delete-wait', 'warn', wait);
     if (note) line('hrv-delete-note', note.kind, note.text);
   }
 
   // Xóa lần lượt các ảnh đã chọn, theo thứ tự trên trang
   // Giữ cờ chung suốt lúc xóa để script upload không gửi ảnh chen vào; luôn gỡ khi xong, dừng hay lỗi (Q-17)
   function run() {
-    if (!uploading()) HRV.voiKhoa('xoa', xoaDangKhoa);
+    if (!waitReason()) HRV.voiKhoa('xoa', xoaDangKhoa);
   }
   async function xoaDangKhoa() {
     const jobs = slots().filter((s) => picked.has(s.id)).map(({ src, thu, id }) => ({ src, thu, id }));
